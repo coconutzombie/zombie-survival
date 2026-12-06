@@ -80,6 +80,10 @@
   #custom .pick button:hover, #lookTabs button:hover { filter: brightness(1.3); }
   #custom .sw { width: 18px; height: 18px; border-radius: 4px; cursor: pointer; border: 2px solid rgba(255,255,255,0.25); }
   #custom .sw.on { border-color: #fff; box-shadow: 0 0 6px #fff; transform: scale(1.15); }
+  #nameBox { width: 100%; box-sizing: border-box; font-size: 16px; padding: 5px 8px; margin: 0 0 8px; border-radius: 8px;
+    border: 2px solid #4a6a4a; background: #1e2a1e; color: #fff; text-align: center; }
+  #nameBox:focus { outline: none; border-color: #8fdc5a; }
+  #mpNote { color: #8fdc5a; font-weight: bold; }
   #hurt { position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0; box-shadow: inset 0 0 160px 60px rgba(200, 0, 0, 0.85); }
 </style>
 </head>
@@ -87,6 +91,7 @@
 <div id="start" class="overlay">
   <h1 class="intro">ZOMBIE SURVIVAL</h1>
   <h1 class="pauseOnly">GAME PAUSED</h1>
+  <p id="mpNote" style="display:none"></p>
   <p class="pauseOnly">Your mouse is free. Click anywhere to jump back in!</p>
   <div class="intro">
     <p>Move: <span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span>
@@ -111,6 +116,7 @@
   <div class="click">CLICK TO PLAY</div>
   <div id="custom">
     <h3>Your Character</h3>
+    <input id="nameBox" maxlength="16" placeholder="Your name" autocomplete="off" spellcheck="false" title="Other players see this name above your head">
     <div id="pvBox"><canvas id="lookPreview" width="190" height="210" title="Drag to spin me around"></canvas>
       <button id="spinBtn" title="Stop / start spinning">⏸ Stop spinning</button></div>
     <div class="gender"><button data-girl="0">👦 Boy</button><button data-girl="1">👧 Girl</button><button id="lookRandom" title="Random look">🎲</button><button id="lookDefault" title="Back to the default look">↺</button></div>
@@ -127,7 +133,7 @@
   <p id="goStats"></p>
   <div class="click">CLICK TO TRY AGAIN</div>
 </div>
-<div id="hud"><span id="clock">☀️ 6:00</span><span id="time">⏱ 0:00</span><span id="kills">🧟 Defeated: 0</span></div>
+<div id="hud"><span id="clock">☀️ 6:00</span><span id="time">⏱ 0:00</span><span id="kills">🧟 Defeated: 0</span><span id="players" style="display:none"></span></div>
 <div id="msg"></div>
 <div id="itemName"></div>
 <div id="hotbar"></div>
@@ -148,6 +154,52 @@
 <script type="module">
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// =====================================================================
+//  MULTIPLAYER, part 1: find the other players (before the city gets built)
+// =====================================================================
+// On game.lan the Pi runs a little "relay" program (server/relay.js) that passes messages between
+// everyone playing. The first player in is the "host": their computer moves the zombies and decides
+// where the loot is, and everyone else's computer follows along.
+// No relay (GitHub, opened from a file, or ?solo in the address): you just play on your own.
+const MP = await (async () => {
+  const solo = { on: false };
+  const q = new URLSearchParams(location.search);
+  if (q.has('solo') || !/^https?:$/.test(location.protocol) || location.hostname.endsWith('github.io')) return solo;
+  const url = q.get('server') || (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+  return new Promise(resolve => {
+    let ws, done = false;
+    const inbox = [];   // messages that arrive before the game is ready
+    const finish = v => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+    const timer = setTimeout(() => { try { ws.close(); } catch { /* never opened */ } finish(solo); }, 3000);
+    try { ws = new WebSocket(url); } catch { finish(solo); return; }
+    ws.onmessage = e => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (!done && m.t === 'welcome') finish({ on: true, ws, id: m.id, seed: m.seed, host: m.host, players: m.players || [], inbox });
+      else inbox.push(m);
+    };
+    ws.onerror = ws.onclose = () => finish(solo);
+  });
+})();
+// Everyone must build exactly the same city, so while it's being built, "random" numbers come from
+// the seed the relay gave us (same seed = same numbers = same city). Afterwards they're random again.
+function seeded(seed) {   // a tiny random number maker you can repeat ("mulberry32")
+  let s = seed >>> 0;
+  return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const realRandom = Math.random;
+if (MP.on) Math.random = seeded(MP.seed);
+// what the game knows about the other players (filled in by part 2, near the end)
+const net = {
+  peers: new Map(),                          // the other players: id -> their character in the world
+  isHost: !MP.on || MP.host === MP.id,       // on your own you're always the "host"
+  lost: false,                               // the connection broke: carry on alone
+  worldT: 0,                                 // how long this world has been going (makes zombies tougher)
+  zid: 0, lid: 0, atk: 0,                    // counters for zombie and loot names, and your attacks
+  send(m) { if (MP.on && !net.lost && MP.ws.readyState === 1) MP.ws.send(JSON.stringify(m)); },
+};
+// shuffle a list (the same way in every browser, unlike sort with a random compare)
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
 // =====================================================================
 //  BASIC SETUP
@@ -2019,11 +2071,11 @@ function buildBlock(cx, cz, type, ruin = false) {
 // ---------- Build the city ----------
 {
   const outer = ['apartments', 'apartments', 'apartments', 'shops', 'shops', 'shops', 'mixed', 'mixed', 'residential', 'residential', 'park', 'parking'];
-  outer.sort(() => Math.random() - 0.5);
+  shuffle(outer);
   let k = 0;
   const gasAt = Math.floor(rand(0, 12));
   // two buildings in the city have fallen down (in two different blocks)
-  const canFall = outer.map((t, i) => ['apartments', 'shops', 'mixed'].includes(t) && i !== gasAt ? i : -1).filter(i => i >= 0).sort(() => Math.random() - 0.5);
+  const canFall = shuffle(outer.map((t, i) => ['apartments', 'shops', 'mixed'].includes(t) && i !== gasAt ? i : -1).filter(i => i >= 0));
   const fallen = new Set(canFall.slice(0, 2));
   for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
     const cx = (ROADS[i] + ROADS[i + 1]) / 2, cz = (ROADS[j] + ROADS[j + 1]) / 2;
@@ -2230,6 +2282,9 @@ function updateClouds(dt) {
     c.position.x = P.x + around(c.userData.x - P.x); c.position.z = P.z + around(c.userData.z - P.z);
   }
 }
+
+// the city is built: from here on, random numbers are really random again
+Math.random = realRandom;
 
 // =====================================================================
 //  PLAYER
@@ -2596,6 +2651,7 @@ function applyLook() {
   if (gl) box(0.18, 0.18, gl, C('gloveColor'), 0, 0, -0.4 + gl / 2, fpArm);
   fpArm.traverse(o => o.castShadow = false);
   localStorage.setItem('zs-look', JSON.stringify(look));
+  sayHello();   // playing together: show the others your new look
 }
 applyLook();
 
@@ -3138,22 +3194,34 @@ function makeZombie() {
   // about 1 in 7 is a BIG one: slower, but very hard to beat and hits really hard
   if (Math.random() < 0.15) { z.brute = true; z.hp = 14; z.dmg = 20; z.speed *= 0.75; root.scale.multiplyScalar(1.22); }
   // the longer you survive, the tougher they get (1 more hit every 2 minutes)
-  z.hp += Math.floor(timeAlive / 120);
+  // (together: the longer this world has been going)
+  z.hp += Math.floor((MP.on ? net.worldT : timeAlive) / 120);
   z.name = o.name;
   return z;
 }
 
-function spawnZombie(minD = 40, maxD = 80) {
-  const px = player.position.x, pz = player.position.z;
-  const a = rand(0, Math.PI * 2), d = rand(minD, maxD);
-  const z = makeZombie();
-  z.root.position.set(px + Math.cos(a) * d, 0, pz + Math.sin(a) * d);
-  keepInWorld(z.root.position, 3);
-  collide(z.root.position, ZR);
-  z.root.position.y = groundAt(z.root.position.x, z.root.position.z);
-  z.root.rotation.y = rand(0, 6.28);
+// Every zombie has a name (id) and a "seed": the seed decides its clothes, how fast and tough it is,
+// so every player's computer can build exactly the same zombie from just that number.
+function addZombie(seed, id, x, y, zz, rot) {
+  const real = Math.random;
+  Math.random = seeded(seed);
+  let z;
+  try { z = makeZombie(); } finally { Math.random = real; }
+  Object.assign(z, { id, seed, atkN: 0, hitN: 0, voice: 0.8 + (seed % 997) / 997 * 0.45 });   // same voice for everyone
+  z.root.position.set(x, y, zz); z.root.rotation.y = rot;
   scene.add(z.root);
   zombies.push(z);
+  return z;
+}
+function spawnZombie(minD = 40, maxD = 80) {
+  // zombies turn up around a random player who's still alive (around you when you play alone)
+  const alive = [...net.peers.values()].filter(p => p.st && !p.st.d).map(p => p.root.position);
+  if (!dead || !alive.length) alive.push(player.position);
+  const c = pick(alive), a = rand(0, Math.PI * 2), d = rand(minD, maxD);
+  const pos = new THREE.Vector3(c.x + Math.cos(a) * d, 0, c.z + Math.sin(a) * d);
+  keepInWorld(pos, 3);
+  collide(pos, ZR);
+  addZombie(Math.floor(Math.random() * 2147483646) + 1, `${MP.on ? MP.id : 0}.${++net.zid}`, pos.x, groundAt(pos.x, pos.z), pos.z, rand(0, 6.28));
 }
 function removeZombie(i) {
   const z = zombies[i];
@@ -3425,6 +3493,7 @@ function updateAnimals(dt) {
 // =====================================================================
 const keys = {};
 addEventListener('keydown', e => {
+  if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;   // typing your name, not playing
   keys[e.code] = true;
   if (e.code === 'Space') e.preventDefault();
   // F5 or V switches the camera view (F5 would normally refresh the page, so we stop that)
@@ -3899,19 +3968,37 @@ function attack(weapon, now) {
     const dot = (dx * fx + dz * fz) / (d || 1);
     if ((dot > 0.35 || d < 1.2) && d < bestD) { best = z; bestD = d; }
   }
+  net.atk++;   // (so the other players see your swing)
   if (!best) return;
   const dx = best.root.position.x - player.position.x, dz = best.root.position.z - player.position.z, d = Math.hypot(dx, dz) || 1;
   if (view !== 0) player.rotation.y = Math.atan2(dx, dz);   // turn to face who you hit
   Sound.hit(wType, best.root.position);
-  best.hp -= weapon.damage; best.flash = 0.2; best.recoil = 0.5; best.angry = true;
-  { const b = best.root.position, h = best.root.scale.y; for (let i = 0; i < 7; i++) spawnBit(b.x - dx / d * 0.2, b.y + 1.3 * h, b.z - dz / d * 0.2, pick([0x5a1a1a, 0x7a2020, 0x6e8f5e]), 0.07, 0.5, 1.5, 2); }
-  const push = 6 + weapon.damage * 3;
-  best.kx = dx / d * push; best.kz = dz / d * push;          // knock them back
-  Sound.zombie(best.root.position, best.hp <= 0 ? 'die' : 'hurt', best.voice || 1); best.groanT = rand(2, 4);
-  if (best.hp <= 0) {
-    best.dead = true; defeated++;
-    document.getElementById('kills').textContent = '🧟 Defeated: ' + defeated;
-    if (Math.random() < 0.12) spawnPickup(rollLoot('zombie'), best.root.position.x, best.root.position.z); // zombies once in a while drop something
+  if (MP.on && !net.isHost) {
+    // playing together, and someone else is the host: show the hit now, and tell the host (it keeps score)
+    best.flash = 0.2; best.recoil = 0.5; best.myHitAt = performance.now();
+    bleed(best, dx / d, dz / d);
+    Sound.zombie(best.root.position, 'hurt', best.voice || 1); best.groanT = rand(2, 4);
+    net.send({ t: 'hit', id: best.id, d: weapon.damage, x: +(dx / d).toFixed(2), z: +(dz / d).toFixed(2) });
+    return;
+  }
+  damageZombie(best, weapon.damage, dx / d, dz / d, 'me');
+}
+function bleed(z, nx, nz) {
+  const b = z.root.position, h = z.root.scale.y;
+  for (let i = 0; i < 7; i++) spawnBit(b.x - nx * 0.2, b.y + 1.3 * h, b.z - nz * 0.2, pick([0x5a1a1a, 0x7a2020, 0x6e8f5e]), 0.07, 0.5, 1.5, 2);
+}
+// a zombie gets hit (worked out by the host, or by you when you play alone). by = 'me' or the player's number
+function damageZombie(z, damage, nx, nz, by) {
+  z.hp -= damage; z.flash = 0.2; z.recoil = 0.5; z.angry = true; z.hitN++;
+  if (by !== 'me') bleed(z, nx, nz);
+  const push = 6 + damage * 3;
+  z.kx = nx * push; z.kz = nz * push;          // knock them back
+  Sound.zombie(z.root.position, z.hp <= 0 ? 'die' : 'hurt', z.voice || 1); z.groanT = rand(2, 4);
+  if (z.hp <= 0) {
+    z.dead = true;
+    if (by === 'me') { defeated++; document.getElementById('kills').textContent = '🧟 Defeated: ' + defeated; }
+    else net.send({ t: 'kill', to: by });   // that player gets the point
+    if (Math.random() < 0.12) spawnPickup(rollLoot('zombie'), z.root.position.x, z.root.position.z); // zombies once in a while drop something
   }
 }
 
@@ -3919,7 +4006,8 @@ function attack(weapon, now) {
 const pickups = [];
 const glowGeo = new THREE.RingGeometry(0.35, 0.5, 24).rotateX(-Math.PI / 2);
 const glowMat = new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
-function spawnPickup(type, x, z, groundY) {
+// (id: its name when the host made it; by: the player who dropped it)
+function spawnPickup(type, x, z, groundY, id, by) {
   const g = new THREE.Group();
   const model = makeItemModel(type);
   model.scale.setScalar(ITEMS[type].weapon ? 1 : 1.8);
@@ -3929,9 +4017,17 @@ function spawnPickup(type, x, z, groundY) {
   const y = groundY ?? groundAt(x, z);
   g.position.set(x, y + 0.5, z);
   scene.add(g);
-  const p = { type, g, model, baseY: y + 0.5, t: rand(0, 6) };
+  const p = { type, g, model, baseY: y + 0.5, t: rand(0, 6), id: id ?? `${MP.on ? MP.id : 0}.${++net.lid}` };
   pickups.push(p);
+  if (id === undefined && net.peers.size) net.send({ t: 'lp', id: p.id, k: type, x: +x.toFixed(2), z: +z.toFixed(2), y: +y.toFixed(2), by });   // the host tells everyone
   return p;
+}
+function removePickup(i) { scene.remove(pickups[i].g); pickups.splice(i, 1); }
+// is there room in your hotbar for one of these?
+const canAdd = type => (!ITEMS[type].weapon && slots.some(s => s && s.type === type)) || slots.some(s => !s);
+function gotItem(type) {
+  showMsg(`Picked up ${ITEMS[type].icon} ${ITEMS[type].name}`, 1800);
+  Sound.pickup(type);
 }
 // Q drops one of the item you are holding on the ground in front of you
 function dropItem() {
@@ -3941,8 +4037,9 @@ function dropItem() {
   const fz = view === 0 ? -Math.cos(camYaw) : Math.cos(player.rotation.y);
   const p = new THREE.Vector3(player.position.x + fx * 1.8, 0, player.position.z + fz * 1.8);
   collide(p, 0.4, player.position.y);
-  const drop = spawnPickup(s.type, p.x, p.z, playerGround(p.x, p.z, player.position.y));
-  drop.needLeave = true; // don't pick it straight back up
+  const gy = playerGround(p.x, p.z, player.position.y);
+  if (MP.on && !net.isHost) net.send({ t: 'drop', k: s.type, x: +p.x.toFixed(2), z: +p.z.toFixed(2), y: +gy.toFixed(2) });   // the host puts it down
+  else spawnPickup(s.type, p.x, p.z, gy).needLeave = true; // don't pick it straight back up
   s.count--;
   if (s.count <= 0) slots[selected] = null;
   renderHotbar(); updateHeld();
@@ -3983,19 +4080,23 @@ function updatePickups(dt) {
     p.g.position.y = p.baseY + Math.sin(p.t * 3) * 0.12;
     const dx = p.g.position.x - player.position.x, dz = p.g.position.z - player.position.z;
     if (p.needLeave) { if (dx * dx + dz * dz > 6.25) p.needLeave = false; continue; }
-    if (dx * dx + dz * dz < 1.6 && Math.abs(p.baseY - 0.5 - player.position.y) < 2.2) {
-      if (addItem(p.type)) {
-        showMsg(`Picked up ${ITEMS[p.type].icon} ${ITEMS[p.type].name}`, 1800);
-        Sound.pickup(p.type);
-        scene.remove(p.g); pickups.splice(i, 1);
-      } else {
+    if (dx * dx + dz * dz < 1.6 && Math.abs(p.baseY - 0.5 - player.position.y) < 2.2 && !dead) {
+      if (MP.on && !net.isHost && canAdd(p.type)) {
+        // ask the host for it (so two players can't both get the same thing)
+        if (!p.asked || performance.now() - p.asked > 2000) { p.asked = performance.now(); net.send({ t: 'take', id: p.id }); }
+      } else if ((!MP.on || net.isHost) && addItem(p.type)) {
+        gotItem(p.type);
+        net.send({ t: 'gone', id: p.id });
+        removePickup(i);
+      } else if (!canAdd(p.type)) {
         showMsg('Your hotbar is full!', 1000);
         if (!p.fullBeep) Sound.nope();   // beep once, not every frame
         p.fullBeep = true;
       }
     } else p.fullBeep = false;
   }
-  // once in a while something new turns up (not very often!)
+  // once in a while something new turns up (not very often!) (the host decides, when playing together)
+  if (MP.on && !net.isHost) return;
   lootTimer += dt;
   if (lootTimer > 75 && pickups.length < 40) {
     lootTimer = 0;
@@ -4024,22 +4125,32 @@ function gameOver() {
   // first you fall over (like Minecraft), then the game over screen comes up
   setTimeout(() => { if (dead) gameoverScreen.style.display = 'flex'; }, 1500);
 }
-function restart() {
-  while (zombies.length) removeZombie(zombies.length - 1);
-  dead = false; health = 100; stamina = 100; defeated = 0; timeAlive = 0; spawnTimer = 0; lastHurt = 99;
-  dayTime = 60; wasNight = false;   // a new game starts in the morning
+function restart(first = false) {
+  // playing together, the world keeps going when you start again: only you come back.
+  // (a brand new world only when you play alone, or you're the first one in)
+  const fresh = !MP.on || (first && net.isHost);
+  if (fresh) {
+    while (zombies.length) removeZombie(zombies.length - 1);
+    dayTime = 60; wasNight = false;   // a new game starts in the morning
+    net.worldT = 0; spawnTimer = 0;
+  }
+  dead = false; health = 100; stamina = 100; defeated = 0; timeAlive = 0; lastHurt = 99;
   deathT = 0; body.rotation.set(0, 0, 0); body.position.set(0, 0, 0); eating = null; hurtRed = 0; hurtRoll = 0;
   playerMat.emissive.setRGB(0, 0, 0); fpArm.visible = view === 0;
   document.getElementById('kills').textContent = '🧟 Defeated: 0';
-  player.position.set(0, groundAt(0, 0), 0);
+  if (MP.on) {   // together: start somewhere near the middle, not all on top of each other
+    const a = rand(0, Math.PI * 2), r = rand(1.5, 5), s = new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
+    collide(s, PR);
+    player.position.set(s.x, groundAt(s.x, s.z), s.z);
+  } else player.position.set(0, groundAt(0, 0), 0);
   vel.set(0, 0, 0);
-  for (let i = 0; i < 6; i++) spawnZombie();
+  if (fresh) for (let i = 0; i < 6; i++) spawnZombie();
   // you start with a baseball bat and 2 apples
   slots = new Array(9).fill(null);
   slots[0] = { type: 'bat', count: 1 };
   slots[1] = { type: 'apple', count: 2 };
   selected = 0; renderHotbar(); updateHeld();
-  spawnStartingLoot(); lootTimer = 0;
+  if (fresh) { spawnStartingLoot(); lootTimer = 0; }
 }
 
 // =====================================================================
@@ -4055,87 +4166,129 @@ function stairGoal(r, L, want, p) {
   const f = r.flights[L - 1];   // going down
   return p.y < r.levels[L] - 0.15 || near(f.top) ? f.bot : f.top;
 }
+// who the zombies can go after: you and the other players (only ones who are in the game and alive)
+function zombieTargets() {
+  const t = [];
+  if (playing && !dead) t.push({ id: 'me', p: player.position, sneak: sneaking });
+  for (const [id, q] of net.peers) if (q.st && q.st.w && !q.st.d) t.push({ id, p: q.root.position, sneak: !!q.st.s });
+  for (const x of t) { const w = where(x.p.x, x.p.z, x.p.y); x.room = w && w.r; x.L = w ? w.L : 0; }
+  return t;
+}
 function updateZombies(dt) {
-  const px = player.position.x, pz = player.position.z, night = 1 - daylight;
-  const pw = where(px, pz, player.position.y), playerRoom = pw && pw.r, playerLevel = pw ? pw.L : 0;
+  // the host (or you, when you play alone) works out where every zombie goes;
+  // the other players' computers just follow what the host sends them
+  const host = !MP.on || net.isHost, night = 1 - daylight;
+  const targets = host ? zombieTargets() : null;
+  const P = player.position;
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i], p = z.root.position;
-    nearYou(p);
     if (z.flash > 0) { z.flash -= dt; const f = Math.max(0, z.flash) / 0.2; for (const m of z.mats) m.emissive.setRGB(f * 0.9, 0, 0); }
-    p.x += z.kx * dt; p.z += z.kz * dt;
-    const decay = Math.exp(-7 * dt); z.kx *= decay; z.kz *= decay;
+    if (host) {
+      p.x += z.kx * dt; p.z += z.kz * dt;
+      const decay = Math.exp(-7 * dt); z.kx *= decay; z.kz *= decay;
+    }
     if (z.dead) {
       z.deadT += dt;
       z.model.rotation.x += (-Math.PI / 2 - z.model.rotation.x) * Math.min(1, dt * 6); // fall over backwards
       if (z.deadT > 1.5) p.y -= dt * 0.8;                                             // sink into the ground
       else p.y = playerGround(p.x, p.z, p.y + 0.1);
-      if (z.deadT > 3.5) removeZombie(i);
+      if (host && z.deadT > 3.5) removeZombie(i);
       continue;
     }
-    const dx = px - p.x, dz = pz - p.z, dist = Math.hypot(dx, dz) || 0.001;
-    const wasAngry = z.angry;
-    if (dist < z.sight * (1 + 0.4 * night) * (sneaking ? 0.45 : 1)) z.angry = true;   // easier to find you in the dark, harder when you sneak
-    if (dist > 70) z.angry = false;
+    const myD = Math.hypot(P.x - p.x, P.z - p.z);   // how far it is from YOU (for the sounds)
+    let moving = false, spd = 0;
+    if (host) {
+      // go after the closest player
+      let tgt = null, dist = 1e9;
+      for (const t of targets) { const d = Math.hypot(t.p.x - p.x, t.p.z - p.z); if (d < dist) { dist = d; tgt = t; } }
+      dist = dist || 0.001;
+      if (!tgt) z.angry = false;
+      else {
+        if (dist < z.sight * (1 + 0.4 * night) * (tgt.sneak ? 0.45 : 1)) z.angry = true;   // easier to find you in the dark, harder when you sneak
+        if (dist > 70) z.angry = false;
+      }
+      let mx, mz;
+      if (z.angry) {
+        mx = (tgt.p.x - p.x) / dist; mz = (tgt.p.z - p.z) / dist;
+        spd = dist > 0.85 ? z.speed * (1 + 0.2 * night) : 0;   // faster at night!
+        const zw = where(p.x, p.z, p.y), rz = zw && zw.r, zl = zw ? zw.L : 0;
+        let goal = null;
+        if (rz && rz === tgt.room) { if (zl !== tgt.L) goal = stairGoal(rz, zl, tgt.L, p); }   // you're upstairs (or downstairs)
+        else if (rz && zl > 0) goal = stairGoal(rz, zl, 0, p);                                 // go downstairs first, then out the door
+        else if (rz || tgt.room) {
+          // you're in a different room: walk through the door instead of into the wall
+          const r = rz || tgt.room, goingIn = !rz;
+          const [lx, lz] = roomLocal(r, p.x, p.z);
+          const atDoor = Math.abs(lx) < r.door && lz > r.hd - 1.6 && lz < r.hd + 2.2;
+          goal = (goingIn === atDoor) ? r.doorIn : r.doorOut;
+        }
+        if (goal) {
+          const tx = wrapD(goal.x - p.x), tz = wrapD(goal.z - p.z), td = Math.hypot(tx, tz) || 0.001;
+          mx = tx / td; mz = tz / td; spd = z.speed * (1 + 0.2 * night);
+        }
+      }
+      else {
+        z.wanderT -= dt;
+        if (z.wanderT <= 0) {
+          z.wanderT = rand(2, 6);
+          const a = rand(0, 6.28), stand = Math.random() < 0.3;
+          z.wx = stand ? 0 : Math.cos(a); z.wz = stand ? 0 : Math.sin(a);
+        }
+        mx = z.wx; mz = z.wz; spd = 0.9;
+      }
+      p.x += mx * spd * dt; p.z += mz * spd * dt;
+      for (const o of zombies) {  // don't stand inside each other
+        if (o === z || o.dead) continue;
+        const ox = p.x - o.root.position.x, oz = p.z - o.root.position.z, d = Math.hypot(ox, oz);
+        if (d < 2 * ZR && d > 0.001) { p.x += ox / d * (2 * ZR - d) * 0.5; p.z += oz / d * (2 * ZR - d) * 0.5; }
+      }
+      collide(p, ZR, p.y);
+      // walk up and down stairs and hills, and fall down if there's nothing underneath
+      const gz = playerGround(p.x, p.z, p.y);
+      p.y = gz > p.y ? gz : Math.max(gz, p.y - 9 * dt);
+      moving = spd > 0.1 && !!(mx || mz);
+      if (moving) {
+        let diff = Math.atan2(mx, mz) - z.root.rotation.y;
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        z.root.rotation.y += diff * Math.min(1, dt * 5);
+      }
+      // attack!
+      z.attackCd -= dt;
+      if (tgt && dist < 1.2 && Math.abs(tgt.p.y - p.y) < 1.3 && z.attackCd <= 0) {
+        z.attackCd = z.brute ? 1.4 : 0.95; z.attackAnim = 0.35; z.atkN++;
+        Sound.zombie(p, 'attack', z.voice); z.groanT = rand(1.5, 3);
+        const amount = z.dmg * rand(0.85, 1.15), nx = (tgt.p.x - p.x) / dist, nz = (tgt.p.z - p.z) / dist;
+        if (tgt.id === 'me') hurt(amount, nx, nz);
+        else net.send({ t: 'hurt', to: tgt.id, a: +amount.toFixed(1), x: +nx.toFixed(2), z: +nz.toFixed(2) });   // it got another player
+      }
+    } else if (z.net) {
+      // follow the host's zombie (smoothly, it only hears from the host 10 times a second)
+      const n = z.net, dx = n.x - p.x, dz = n.z - p.z;
+      if (dx * dx + dz * dz > 64) p.set(n.x, n.y, n.z);
+      else { const k = Math.min(1, dt * 10); p.x += dx * k; p.z += dz * k; p.y += (n.y - p.y) * k; }
+      z.root.rotation.y += wrapAngle(n.r - z.root.rotation.y) * Math.min(1, dt * 10);
+      spd = z.netSpd || 0; moving = spd > 0.3;
+    }
+
     // groaning: every zombie has its own voice. Angry ones growl more often (so you can hear them coming!)
     z.voice = z.voice || rand(0.8, 1.25);
     z.groanT = (z.groanT ?? rand(3, 20)) - dt;
-    if (z.angry && !wasAngry) { Sound.zombie(p, 'angry', z.voice); z.groanT = rand(4, 7); }
+    if (z.angry && !z.wasAngry) { Sound.zombie(p, 'angry', z.voice); z.groanT = rand(4, 7); }
     else if (z.groanT <= 0) {
       // the closer a hungry zombie gets, the more it growls (so you hear it coming)
-      z.groanT = z.angry ? (dist < 15 ? rand(2.5, 4.5) : rand(5, 9)) : rand(14, 28);
+      z.groanT = z.angry ? (myD < 15 ? rand(2.5, 4.5) : rand(5, 9)) : rand(14, 28);
       Sound.zombie(p, z.angry ? 'angry' : 'idle', z.voice);
     }
+    z.wasAngry = z.angry;
     // right behind you: raspy panting in between the growls
     z.raspT = (z.raspT ?? rand(1, 2)) - dt;
-    if (z.raspT <= 0) { z.raspT = rand(1.4, 2.4); if (z.angry && dist < 9 && z.groanT > 0.8) Sound.rasp(p, z.voice); }
-    let mx, mz, spd;
-    if (z.angry) {
-      mx = dx / dist; mz = dz / dist; spd = dist > 0.85 ? z.speed * (1 + 0.2 * night) : 0;   // faster at night!
-      const zw = where(p.x, p.z, p.y), rz = zw && zw.r, zl = zw ? zw.L : 0;
-      let goal = null;
-      if (rz && rz === playerRoom) { if (zl !== playerLevel) goal = stairGoal(rz, zl, playerLevel, p); }   // you're upstairs (or downstairs)
-      else if (rz && zl > 0) goal = stairGoal(rz, zl, 0, p);                                             // go downstairs first, then out the door
-      else if (rz || playerRoom) {
-        // you're in a different room: walk through the door instead of into the wall
-        const r = rz || playerRoom, goingIn = !rz;
-        const [lx, lz] = roomLocal(r, p.x, p.z);
-        const atDoor = Math.abs(lx) < r.door && lz > r.hd - 1.6 && lz < r.hd + 2.2;
-        goal = (goingIn === atDoor) ? r.doorIn : r.doorOut;
-      }
-      if (goal) {
-        const tx = wrapD(goal.x - p.x), tz = wrapD(goal.z - p.z), td = Math.hypot(tx, tz) || 0.001;
-        mx = tx / td; mz = tz / td; spd = z.speed * (1 + 0.2 * night);
-      }
-    }
-    else {
-      z.wanderT -= dt;
-      if (z.wanderT <= 0) {
-        z.wanderT = rand(2, 6);
-        const a = rand(0, 6.28), stand = Math.random() < 0.3;
-        z.wx = stand ? 0 : Math.cos(a); z.wz = stand ? 0 : Math.sin(a);
-      }
-      mx = z.wx; mz = z.wz; spd = 0.9;
-    }
-    p.x += mx * spd * dt; p.z += mz * spd * dt;
-    for (const o of zombies) {  // don't stand inside each other
-      if (o === z || o.dead) continue;
-      const ox = p.x - o.root.position.x, oz = p.z - o.root.position.z, d = Math.hypot(ox, oz);
-      if (d < 2 * ZR && d > 0.001) { p.x += ox / d * (2 * ZR - d) * 0.5; p.z += oz / d * (2 * ZR - d) * 0.5; }
-    }
-    collide(p, ZR, p.y);
-    // walk up and down stairs and hills, and fall down if there's nothing underneath
-    const gz = playerGround(p.x, p.z, p.y);
-    p.y = gz > p.y ? gz : Math.max(gz, p.y - 9 * dt);
+    if (z.raspT <= 0) { z.raspT = rand(1.4, 2.4); if (z.angry && myD < 9 && z.groanT > 0.8) Sound.rasp(p, z.voice); }
 
-    const moving = spd > 0.1 && (mx || mz);
     if (moving) {
-      let diff = Math.atan2(mx, mz) - z.root.rotation.y;
-      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-      z.root.rotation.y += diff * Math.min(1, dt * 5);
       z.walkT += dt * spd * 2.2;
       // a footstep every time a foot comes down (only heard when they're close)
       const step = Math.floor(z.walkT / Math.PI);
-      if (step !== z.lastStep) { z.lastStep = step; if (dist < 16) Sound.zstep(p, z.brute); }
+      if (step !== z.lastStep) { z.lastStep = step; if (myD < 16) Sound.zstep(p, z.brute); }
     }
     const sw = Math.sin(z.walkT) * (moving ? 0.5 : 0);
     z.legL.rotation.x = sw; z.legR.rotation.x = -sw;
@@ -4146,14 +4299,6 @@ function updateZombies(dt) {
     z.recoil = Math.max(0, z.recoil - dt * 2);
     z.model.rotation.z = Math.sin(z.walkT * 0.5) * 0.07;   // wobbly shamble
     z.model.rotation.x = 0.12 - z.recoil;                  // hunched forward
-
-    // attack!
-    z.attackCd -= dt;
-    if (dist < 1.2 && Math.abs(player.position.y - p.y) < 1.3 && z.attackCd <= 0) {
-      z.attackCd = z.brute ? 1.4 : 0.95; z.attackAnim = 0.35;
-      Sound.zombie(p, 'attack', z.voice); z.groanT = rand(1.5, 3);
-      hurt(z.dmg * rand(0.85, 1.15), dx / dist, dz / dist);
-    }
   }
 }
 
@@ -4311,15 +4456,22 @@ function update(dt) {
   animatePlayer(dt, moving, running);
 
   // zombies, spawning, health
-  if (playing) {
-    timeAlive += dt;
+  if (playing) { timeAlive += dt; lastHurt += dt; }
+  // (health does NOT come back by itself: you have to eat food or use medicine)
+  // the world stops when you pause on your own, but not when you play together (the others are still playing!)
+  if (playing || MP.on) {
+    net.worldT += dt;
     updateZombies(dt);
     updatePickups(dt);
-    const target = Math.min(22, 6 + Math.floor(timeAlive / 25)) + Math.round(5 * (1 - daylight));   // more zombies the longer you survive, and at night
-    spawnTimer -= dt;
-    if (zombies.filter(z => !z.dead).length < target && spawnTimer <= 0) { spawnZombie(); spawnTimer = 1.5; }
-    lastHurt += dt;
-    // (health does NOT come back by itself: you have to eat food or use medicine)
+    if (!MP.on || net.isHost) {
+      // more zombies the longer the world has been going, and at night (and more when there are more of you)
+      const t = MP.on ? net.worldT : timeAlive;
+      let n = playing && !dead ? 1 : 0;
+      for (const q of net.peers.values()) if (q.st && q.st.w && !q.st.d) n++;
+      const target = Math.min(40, Math.round((Math.min(22, 6 + Math.floor(t / 25)) + Math.round(5 * (1 - daylight))) * (1 + 0.5 * (Math.max(1, n) - 1))));
+      spawnTimer -= dt;
+      if (zombies.filter(z => !z.dead).length < target && spawnTimer <= 0) { spawnZombie(); spawnTimer = 1.5; }
+    }
   }
   if (Math.floor(timeAlive) !== shownSecond) { shownSecond = Math.floor(timeAlive); timeEl.textContent = '⏱ ' + formatTime(timeAlive); }
   staminaFill.style.width = stamina + '%';
@@ -4367,7 +4519,9 @@ function update(dt) {
     camera.position.x += rand(-1, 1) * shake * 0.6; camera.position.y += rand(-1, 1) * shake * 0.6;
   }
 
-  updateSky(playing ? dt : 0);
+  updateSky(playing || MP.on ? dt : 0);
+  animatePeers(dt);
+  netTick(dt);
   updateBits(dt);
   updateAnimals(dt);
   const P = player.position;
@@ -4382,7 +4536,332 @@ function update(dt) {
   placeChunks();
 }
 
-restart(); // place the player and the first zombies
+// =====================================================================
+//  MULTIPLAYER, part 2: the other players, and keeping everyone's world the same
+// =====================================================================
+// Everyone sends where they are 12 times a second. The host also sends where all the zombies are,
+// 10 times a second. Hitting zombies and picking things up go through the host, so two players
+// can never both get the same thing (and the host keeps the score).
+const r2 = v => Math.round(v * 100) / 100;
+const isItem = k => typeof k === 'string' && Object.hasOwn(ITEMS, k);
+const num = (v, lo, hi) => clamp(Number.isFinite(+v) ? +v : 0, lo, hi);
+// only use character settings that make sense (they came from someone else's computer)
+function cleanLook(L) {
+  const out = Object.assign({}, DEFAULT_LOOK);
+  if (L && typeof L === 'object') for (const k in DEFAULT_LOOK) {
+    if (k === 'girl') out.girl = !!L.girl;
+    else if (Number.isInteger(L[k]) && L[k] >= 0 && L[k] < 100) out[k] = L[k];
+  }
+  return out;
+}
+// another player: built just like your character, with their name floating above their head
+function addPeer(id, name, L) {
+  let q = net.peers.get(id);
+  if (q) return q;
+  const root = new THREE.Group(), bodyG = new THREE.Group(); root.add(bodyG);
+  const up = new THREE.Group(); up.position.y = 0.8; bodyG.add(up);
+  const hd = new THREE.Group(); hd.position.y = 1.0; up.add(hd);
+  q = { id, root, body: bodyG, upper: up, head: hd,
+        armL: pivot(up, -0.53, 0.95), armR: pivot(up, 0.53, 0.95), legL: pivot(bodyG, -0.2, 0.8), legR: pivot(bodyG, 0.2, 0.8),
+        mat: new THREE.MeshLambertMaterial({ vertexColors: true }), held: new THREE.Group(), heldType: 0, tag: null, tagText: '',
+        name: 'Player', look: cleanLook(L), named: !!name, st: null, stAt: 0, spd: 0,
+        walkT: 0, walkAmp: 0, punchT: 0, lastA: undefined, eatT: 0, deathT: 0, hurtRed: 0 };
+  if (name) q.name = String(name).slice(0, 16);
+  q.held.position.set(0, -0.85, 0.05); q.armR.add(q.held);
+  root.scale.setScalar(SIZE); root.visible = false;   // hidden until we know where they are
+  scene.add(root);
+  net.peers.set(id, q);
+  dressAvatar(q); setTag(q);
+  updatePlayersUI();
+  return q;
+}
+function dressAvatar(q) {
+  dressUp({ upper: q.upper, head: q.head, armL: q.armL, armR: q.armR, legL: q.legL, legR: q.legR }, q.look, q.mat);
+  q.root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+}
+// the name above their head (with 💤 when they're on the menu)
+function setTag(q) {
+  const text = q.name + (q.st && !q.st.w && !q.st.d ? ' 💤' : '');
+  if (text === q.tagText) return;
+  q.tagText = text;
+  if (q.tag) { q.root.remove(q.tag); q.tag.material.map.dispose(); q.tag.material.dispose(); }
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.font = 'bold 30px "Segoe UI", Arial, sans-serif';
+  const w = Math.min(252, g.measureText(text).width + 28);
+  g.fillStyle = 'rgba(0,0,0,0.45)'; g.beginPath(); g.roundRect((256 - w) / 2, 10, w, 44, 12); g.fill();
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 128, 33);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  q.tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, fog: false }));
+  q.tag.scale.set(2.4, 0.6, 1); q.tag.position.y = 3.1; q.tag.renderOrder = 10;   // you can see your friends' names through walls
+  q.root.add(q.tag);
+}
+function removePeer(id) {
+  const q = net.peers.get(id);
+  if (!q) return;
+  scene.remove(q.root);
+  q.root.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  q.mat.dispose();
+  if (q.tag) { q.tag.material.map.dispose(); q.tag.material.dispose(); }
+  net.peers.delete(id);
+  updatePlayersUI();
+}
+// moves the other players' characters: walking, punching, eating, falling over
+function animatePeers(dt) {
+  const now = performance.now();
+  for (const q of net.peers.values()) {
+    const s = q.st;
+    if (!s) continue;
+    q.root.visible = true;
+    setTag(q);
+    // slide smoothly to where they are (we only hear from them 12 times a second)
+    const R = q.root.position, [tx, ty, tz] = s.p;
+    if ((tx - R.x) ** 2 + (tz - R.z) ** 2 > 100) R.set(tx, ty, tz);
+    else { const k = Math.min(1, dt * 12); R.x += (tx - R.x) * k; R.y += (ty - R.y) * k; R.z += (tz - R.z) * k; }
+    q.root.rotation.y += wrapAngle(s.r - q.root.rotation.y) * Math.min(1, dt * 12);
+    if (now - q.stAt > 400) q.spd = 0;   // not heard from them for a bit: stand still
+    const run = q.spd > 9, moving = q.spd > 0.6 && !s.d;
+    q.walkAmp = ease(q.walkAmp, moving ? (run ? 1.05 : s.s ? 0.45 : 0.75) : 0, 10, dt);
+    if (moving) q.walkT += dt * (run ? 13 : s.s ? 6 : 9);
+    const swing = Math.sin(q.walkT) * q.walkAmp;
+    q.legL.rotation.x = swing; q.legR.rotation.x = -swing;
+    q.armL.rotation.set(-swing, 0, -0.06);
+    q.armR.rotation.set(s.h ? swing * 0.5 - 0.3 : swing, 0, 0.06);
+    q.upper.rotation.x = ease(q.upper.rotation.x, s.s ? 0.5 : run ? 0.18 : 0, 10, dt);
+    q.upper.rotation.y = 0;
+    q.body.position.y = ease(q.body.position.y, s.s ? -0.28 : 0, 12, dt);
+    q.body.position.z = ease(q.body.position.z, s.s ? -0.2 : 0, 12, dt);
+    q.head.rotation.y = ease(q.head.rotation.y, s.hy, 15, dt);
+    q.head.rotation.x = ease(q.head.rotation.x, s.hx, 15, dt);
+    // they swung their weapon
+    if (s.a !== q.lastA) { if (q.lastA !== undefined) q.punchT = PUNCH_TIME; q.lastA = s.a; }
+    if (q.punchT > 0) {
+      q.punchT -= dt;
+      const p = 1 - Math.max(0, q.punchT) / PUNCH_TIME, k = Math.sin(p * Math.PI), arc = Math.sin(Math.sqrt(p) * Math.PI);
+      q.armR.rotation.x = -0.3 - arc * 1.8; q.armR.rotation.z = -k * 0.55; q.upper.rotation.y = k * 0.35;
+    }
+    // they're eating
+    if (s.e) {
+      q.eatT += dt;
+      const munch = Math.sin(q.eatT * 22);
+      q.armR.rotation.set(-1.55 + munch * 0.12, 0, -0.5);
+      q.head.rotation.x += munch * 0.06;
+    } else q.eatT = 0;
+    // what they're holding
+    if (s.h !== q.heldType) {
+      q.heldType = s.h;
+      q.held.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+      q.held.clear();
+      if (isItem(s.h)) {
+        const m = makeItemModel(s.h);
+        if (ITEMS[s.h].weapon) m.rotation.x = Math.PI / 2; else { m.position.z = 0.1; m.rotation.x = Math.PI / 2; }
+        q.held.add(m);
+      }
+    }
+    // hurt: flash red. Caught: fall over
+    q.hurtRed = Math.max(0, q.hurtRed - dt);
+    q.deathT = s.d ? q.deathT + dt : 0;
+    q.body.rotation.z = smooth(0, 0.6, q.deathT) * Math.PI / 2;
+    q.mat.emissive.setRGB(s.d ? 0.55 : q.hurtRed / 0.35 * 0.7, 0, 0);
+    const chased = !s.d && zombies.some(z => z.angry && !z.dead && Math.hypot(z.root.position.x - R.x, z.root.position.z - R.z) < 20);
+    animateFace(q.head, dt, chased, !!s.e);
+  }
+}
+
+// ---------- sending ----------
+let meT = 0, zsT = 0;
+function netTick(dt) {
+  if (!MP.on || net.lost) return;
+  meT -= dt;
+  if (meT <= 0) {
+    meT = 1 / 12;
+    const P = player.position;
+    net.send({ t: 'me', p: [r2(P.x), r2(P.y), r2(P.z)], r: r2(player.rotation.y), hy: r2(head.rotation.y), hx: r2(head.rotation.x),
+               s: sneaking ? 1 : 0, a: net.atk, e: eating ? eating.type : 0, h: slots[selected]?.type || 0,
+               d: dead ? 1 : 0, w: playing ? 1 : 0, hp: Math.round(health) });
+  }
+  // the host tells everyone where the zombies are
+  zsT -= dt;
+  if (net.isHost && net.peers.size && zsT <= 0) {
+    zsT = 0.1;
+    net.send({ t: 'zs', T: r2(dayTime), W: r2(net.worldT), z: zombies.map(z => {
+      const p = z.root.position;
+      return [z.id, z.seed, r2(p.x), r2(p.y), r2(p.z), r2(z.root.rotation.y), (z.dead ? 1 : 0) | (z.angry ? 2 : 0), z.hp, z.atkN, z.hitN];
+    }) });
+  }
+}
+// your name and look (sent a moment after they change, not on every click)
+function sayHello() {
+  if (!MP.on) return;
+  clearTimeout(net.helloT);
+  net.helloT = setTimeout(() => net.send({ t: 'hello', name: (document.getElementById('nameBox').value.trim() || 'Player').slice(0, 16), look }), 400);
+}
+// the host tells a new player where all the loot is, and what time of day it is
+function sendSync(to) {
+  net.send({ t: 'sync', to, T: r2(dayTime), W: r2(net.worldT),
+             loot: pickups.map(p => [p.id, p.type, r2(p.g.position.x), r2(p.g.position.z), r2(p.baseY - 0.5)]) });
+}
+function updatePlayersUI() {
+  if (!MP.on) return;
+  const n = 1 + net.peers.size, hud = document.getElementById('players'), note = document.getElementById('mpNote');
+  hud.style.display = net.lost ? 'none' : '';
+  hud.textContent = '👥 ' + n;
+  note.style.display = '';
+  note.textContent = net.lost ? '📡 Lost the connection: playing on your own (reload the page to join again)'
+                   : n === 1 ? '🌐 Online! Nobody else is here yet: friends on game.lan will join your city.'
+                   : `🌐 Online! ${n} players in this city`;
+}
+
+// ---------- receiving ----------
+// a zombie snapshot from the host: make new zombies, move the others, and remove ones that are gone
+function onSnapshot(m) {
+  if (!Array.isArray(m.z)) return;
+  if (Number.isFinite(m.T)) {   // keep the sky in step with the host (only fix it if it's quite different)
+    const d = Math.abs(m.T - dayTime);
+    if (Math.min(d, DAY_LEN - d) > 2) dayTime = m.T % DAY_LEN;
+  }
+  if (Number.isFinite(m.W)) net.worldT = m.W;
+  const byId = new Map(zombies.map(z => [z.id, z])), seen = new Set(), now = performance.now();
+  for (const a of m.z) {
+    if (!Array.isArray(a) || a.length < 10) continue;
+    const [id, seed, x, y, zz, r, f, hp, atkN, hitN] = a;
+    if (typeof id !== 'string' || ![seed, x, y, zz, r].every(Number.isFinite)) continue;
+    seen.add(id);
+    let z = byId.get(id);
+    if (!z) {
+      z = addZombie(seed, id, x, y, zz, r);
+      z.atkN = atkN; z.hitN = hitN;
+      if (f & 1) { z.dead = true; z.deadT = 3; }
+    }
+    if (z.net) z.netSpd = Math.hypot(x - z.net.x, zz - z.net.z) / Math.max(0.05, (now - z.netAt) / 1000);
+    z.net = { x, y, z: zz, r }; z.netAt = now;
+    z.hp = hp; z.angry = !!(f & 2);
+    if ((f & 1) && !z.dead) { z.dead = true; Sound.zombie(z.root.position, 'die', z.voice); }
+    if (atkN !== z.atkN) { z.atkN = atkN; z.attackAnim = 0.35; Sound.zombie(z.root.position, 'attack', z.voice); z.groanT = rand(1.5, 3); }
+    if (hitN !== z.hitN) {
+      z.hitN = hitN;
+      if (!(z.myHitAt && now - z.myHitAt < 700)) {   // someone else hit it (your own hits already showed)
+        z.flash = 0.2; z.recoil = 0.5; bleed(z, 0, 0);
+        if (!z.dead) Sound.zombie(z.root.position, 'hurt', z.voice);
+      }
+    }
+  }
+  for (let i = zombies.length - 1; i >= 0; i--) if (!seen.has(zombies[i].id)) removeZombie(i);
+}
+function onNet(m) {
+  if (!m || typeof m !== 'object' || typeof m.t !== 'string') return;
+  const from = m.from, fromHost = from === MP.host && !net.isHost;
+  switch (m.t) {
+    case 'join':
+      addPeer(m.id);
+      if (net.isHost) sendSync(m.id);
+      break;
+    case 'look': {
+      const q = addPeer(from);
+      q.name = String(m.name || 'Player').slice(0, 16); q.tagText = '';
+      q.look = cleanLook(m.look); dressAvatar(q); setTag(q);
+      if (!q.named) { q.named = true; showMsg(`👋 ${q.name} joined the game!`, 3000); }
+      break;
+    }
+    case 'leave': {
+      const q = net.peers.get(m.id);
+      if (q) { showMsg(`${q.name} left the game`, 2500); removePeer(m.id); }
+      break;
+    }
+    case 'host': {
+      const was = net.isHost;
+      MP.host = m.id; net.isHost = net.lost || m.id === MP.id;
+      if (net.isHost && !was) {
+        for (const z of zombies) { z.kx = z.kz = 0; if (z.net) z.root.position.set(z.net.x, z.net.y, z.net.z); }
+        if (net.peers.size) showMsg('You are the host now: your computer moves the zombies', 3000);
+      }
+      updatePlayersUI();
+      break;
+    }
+    case 'me': {
+      if (!Array.isArray(m.p) || m.p.length !== 3 || !m.p.every(Number.isFinite) || !Number.isFinite(m.r)) return;
+      const q = addPeer(from), now = performance.now();
+      m.hy = num(m.hy, -2, 2); m.hx = num(m.hx, -2, 2); m.hp = num(m.hp, 0, 100);
+      if (q.st) {
+        const v = Math.hypot(m.p[0] - q.st.p[0], m.p[2] - q.st.p[2]) / Math.max(0.03, (now - q.stAt) / 1000);
+        q.spd = q.spd * 0.4 + Math.min(v, 30) * 0.6;
+        if (!q.st.d && m.d) showMsg(`💀 ${q.name} was caught by the zombies!`, 3000);
+        if (m.hp < q.st.hp) q.hurtRed = 0.35;
+      } else q.root.position.set(...m.p);
+      q.st = m; q.stAt = now;
+      break;
+    }
+    case 'zs': if (fromHost) onSnapshot(m); break;
+    case 'hit': {   // (host) another player hit a zombie
+      if (!net.isHost) break;
+      const z = zombies.find(z => z.id === m.id);
+      if (z && !z.dead) damageZombie(z, num(m.d, 0, 6), num(m.x, -1, 1), num(m.z, -1, 1), from);
+      break;
+    }
+    case 'hurt': if (fromHost) hurt(num(m.a, 0, 40), num(m.x, -1, 1), num(m.z, -1, 1)); break;   // a zombie got you
+    case 'kill': if (fromHost) { defeated++; document.getElementById('kills').textContent = '🧟 Defeated: ' + defeated; } break;
+    case 'lp':   // new loot
+      if (fromHost && isItem(m.k) && [m.x, m.z, m.y].every(Number.isFinite) && !pickups.some(p => p.id === m.id)) {
+        const p = spawnPickup(m.k, m.x, m.z, m.y, String(m.id));
+        if (m.by === MP.id) p.needLeave = true;   // you just dropped it
+      }
+      break;
+    case 'take': {   // (host) someone wants to pick something up: first come, first served
+      if (!net.isHost) break;
+      const i = pickups.findIndex(p => p.id === m.id);
+      if (i >= 0) { const k = pickups[i].type; removePickup(i); net.send({ t: 'gone', id: m.id, k, by: from }); }
+      break;
+    }
+    case 'gone': {   // something was picked up (maybe by you!)
+      if (!fromHost) break;
+      const i = pickups.findIndex(p => p.id === m.id);
+      if (i >= 0) removePickup(i);
+      if (m.by === MP.id && isItem(m.k)) {
+        if (addItem(m.k)) gotItem(m.k);
+        else net.send({ t: 'drop', k: m.k, x: r2(player.position.x), z: r2(player.position.z), y: r2(player.position.y) });   // no room after all: put it back
+      }
+      break;
+    }
+    case 'drop':   // (host) someone dropped something
+      if (net.isHost && isItem(m.k) && [m.x, m.z, m.y].every(Number.isFinite)) spawnPickup(m.k, m.x, m.z, m.y, undefined, from);
+      break;
+    case 'sync':   // (new player) all the loot in the world
+      if (!fromHost || !Array.isArray(m.loot)) break;
+      while (pickups.length) removePickup(pickups.length - 1);
+      for (const a of m.loot) if (Array.isArray(a) && isItem(a[1]) && [a[2], a[3], a[4]].every(Number.isFinite)) spawnPickup(a[1], a[2], a[3], a[4], String(a[0]));
+      if (Number.isFinite(m.T)) dayTime = m.T % DAY_LEN;
+      if (Number.isFinite(m.W)) net.worldT = m.W;
+      break;
+  }
+}
+
+restart(true); // place the player (and, if this is a brand new world, the first zombies and the loot)
+
+if (MP.on) {
+  for (const p of MP.players) {
+    const q = addPeer(p.id, p.name, p.look);
+    q.name = String(p.name || 'Player').slice(0, 16); setTag(q);
+  }
+  for (const m of MP.inbox) onNet(m);   // messages that came while the city was being built
+  MP.inbox.length = 0;
+  MP.ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } onNet(m); };
+  MP.ws.onclose = MP.ws.onerror = () => {
+    if (net.lost) return;
+    net.lost = true; net.isHost = true;   // carry on alone: your computer runs the zombies now
+    for (const id of [...net.peers.keys()]) removePeer(id);
+    showMsg('📡 Lost the connection to the other players. Keep playing on your own, or reload the page to join them again.', 6000);
+    updatePlayersUI();
+  };
+  // a hidden tab stops running, so it shouldn't be the one moving the zombies
+  document.addEventListener('visibilitychange', () => net.send({ t: 'away', v: document.hidden }));
+  if (document.hidden) net.send({ t: 'away', v: true });
+  // your name (other players see it above your head)
+  const nameBox = document.getElementById('nameBox');
+  nameBox.value = localStorage.getItem('zs-name') || '';
+  nameBox.addEventListener('input', () => { localStorage.setItem('zs-name', nameBox.value.trim()); sayHello(); });
+  sayHello();
+  updatePlayersUI();
+} else document.getElementById('nameBox').style.display = 'none';   // playing alone: no name needed
 
 // check how fast the game runs for the first few seconds; if it's slow, switch to FAST graphics
 let perfT = 0, perfFrames = 0, perfChecked = false;
