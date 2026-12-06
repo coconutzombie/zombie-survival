@@ -102,6 +102,10 @@
     <p>Jump on cars, crates, barrels and rocks to escape!</p>
     <p>Change view: <span class="key">F5</span> or <span class="key">V</span> &nbsp; Graphics fancy/fast: <span class="key">G</span> &nbsp; Sound on/off: <span class="key">M</span></p>
     <p>Get your mouse back: <span class="key">Esc</span> &nbsp; Back in the game: click</p>
+    <p>🎮 Controller: left stick walk (press it in = sprint), right stick look, <b>R2</b> attack/eat, <b>✕</b> jump, <b>○</b> sneak,
+       <b>□</b> drop, <b>△</b> view, <b>L1/R1</b> hotbar, <b>Options</b> pause. Press <b>✕</b> to play!</p>
+    <p id="padNote" style="display:none;color:#ffdf5a">🎮 Controllers only work when the game is opened from an <b>https://</b> address
+       (like the GitHub link) or straight from the file. On this address the browser hides them.</p>
     <p style="color:#ffdf5a">Survive as long as you can! More zombies come the longer you last…</p>
   </div>
   <div class="click">CLICK TO PLAY</div>
@@ -2718,6 +2722,71 @@ const Sound = (() => {
     v.done(0.8);
   }
 
+  // ---------- ITEMS: picking up, eating, medicine, swinging and hitting ----------
+  // (all made with code, kept short and soft so they don't get annoying)
+  const METAL = ['pipe', 'pan', 'hammer', 'axe', 'sword', 'knife'];
+  const me = (vol, range = 30) => { const P = player.position; return voice(P.x, P.y + 1.2, P.z, range, vol); };
+  const blip = (v, type, f, t, d, peak, f2) => { const o = osc(type, f, t, d), eg = gain(0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d); env(eg.gain, t, 0.005, 0, d, peak); o.connect(eg).connect(v.in); };
+  const burst = (v, t, d, type, f, q, peak) => { const n = noise(t, d), b = filter(type, f, q), eg = gain(0); env(eg.gain, t, 0.004, d * 0.2, d * 0.8, peak); n.connect(b).connect(eg).connect(v.in); return b; };
+  function pickup(type) {
+    const v = me(0.4); if (!v) return;
+    if (ITEMS[type] && ITEMS[type].weapon) {           // a weapon: metal or wood clinks on the ground
+      const f = METAL.includes(type) ? 1400 : 700;
+      blip(v, 'triangle', f, v.t, 0.25, 0.7); blip(v, 'sine', f * 1.51, v.t, 0.18, 0.35);
+      burst(v, v.t, 0.05, 'bandpass', f * 2, 2, 0.8);
+    }
+    blip(v, 'sine', 660, v.t + 0.04, 0.12, 0.45); blip(v, 'sine', 990, v.t + 0.11, 0.18, 0.4);   // a happy little "da-ding!"
+    v.done(0.5);
+  }
+  function bite(type) {   // one bite (or sip) while eating or using medicine
+    const v = me(0.45); if (!v) return;
+    const t = v.t;
+    if (type === 'juice') {                             // slurping through the straw, with little bubbles
+      const b = burst(v, t, 0.22, 'bandpass', 500, 3, 0.9); b.frequency.exponentialRampToValueAtTime(1300, t + 0.2);
+      for (let i = 0; i < 3; i++) blip(v, 'sine', rand(300, 600), t + 0.05 + i * 0.05, 0.04, 0.3, rand(700, 1000));
+    } else if (type === 'pills') {                      // rattling the pill bottle
+      for (let i = 0; i < 5; i++) burst(v, t + i * rand(0.025, 0.045), 0.02, 'highpass', 4000, 1, 0.7);
+    } else if (type === 'bandage' || type === 'medkit') { // tearing the wrapper / unrolling the bandage
+      const n = noise(t, 0.25), hp = filter('highpass', 1800, 0.7), tear = gain(1), eg = gain(0);
+      for (let i = 0; i < 10; i++) tear.gain.setValueAtTime(i % 2 ? 0.3 : 1, t + i * 0.022);   // "rrrrip"
+      env(eg.gain, t, 0.01, 0.15, 0.09, 0.6);
+      n.connect(hp).connect(tear).connect(eg).connect(v.in);
+    } else {                                            // crunchy food (apple, carrot) or soft food (bread, cheese)
+      const crisp = ['apple', 'carrot', 'cookie', 'chocolate'].includes(type);
+      burst(v, t, crisp ? 0.07 : 0.11, 'bandpass', crisp ? rand(2200, 3000) : rand(900, 1300), crisp ? 1.5 : 0.8, crisp ? 1.0 : 0.8);
+      burst(v, t + 0.05, 0.05, 'bandpass', crisp ? 1600 : 700, 1, 0.5);
+    }
+    v.done(0.35);
+  }
+  function healed(type) {   // finished: a gulp, then a soft rising sparkle (more notes = more health)
+    const v = me(0.4); if (!v) return;
+    if (!['bandage', 'medkit', 'pills'].includes(type)) blip(v, 'sine', 220, v.t, 0.12, 0.6, 110);
+    const notes = ITEMS[type].heal >= 40 ? [523, 659, 784, 1047] : [523, 659, 784];
+    notes.forEach((f, i) => blip(v, 'sine', f, v.t + 0.12 + i * 0.07, 0.25, 0.25));
+    v.done(0.9);
+  }
+  function swing(type) {    // whoosh! (heavy weapons are lower and slower, the knife is quick)
+    const v = me(0.35); if (!v) return;
+    const w = { axe: [0.32, 500], hammer: [0.26, 650], pan: [0.25, 700], pipe: [0.26, 750], bat: [0.24, 800], sword: [0.22, 1100], knife: [0.14, 1500] }[type] || [0.16, 900];
+    const b = burst(v, v.t, w[0], 'bandpass', w[1] * 0.6, 1.2, 0.9);
+    b.frequency.linearRampToValueAtTime(w[1] * 1.6, v.t + w[0] * 0.5); b.frequency.linearRampToValueAtTime(w[1] * 0.5, v.t + w[0]);
+    v.done(w[0] + 0.1);
+  }
+  function hit(type, p) {   // the weapon hits a zombie
+    const v = voice(p.x, p.y + 1.2, p.z, 30, 0.6); if (!v) return;
+    const t = v.t;
+    blip(v, 'sine', 120, t, 0.14, 0.9, 50);                      // the thump everyone gets
+    burst(v, t, 0.08, 'lowpass', 900, 0.7, 0.9);
+    if (type === 'pan') { [380, 960, 1540].forEach((f, i) => blip(v, 'triangle', f, t, 0.6 - i * 0.15, 0.35)); }   // BONK!
+    else if (['pipe', 'hammer', 'axe', 'sword'].includes(type)) { blip(v, 'triangle', rand(900, 1200), t, 0.22, 0.3); blip(v, 'sine', rand(2200, 2600), t, 0.12, 0.15); }   // clang
+    else if (type === 'knife') burst(v, t, 0.06, 'highpass', 3000, 1, 0.5);
+    else if (type === 'bat') blip(v, 'triangle', 420, t, 0.09, 0.4);   // wooden "tock"
+    v.done(0.7);
+  }
+  function drop() { const v = me(0.35); if (!v) return; blip(v, 'sine', 160, v.t + 0.12, 0.12, 0.8, 70); burst(v, v.t + 0.12, 0.06, 'lowpass', 700, 0.7, 0.7); v.done(0.4); }
+  function click() { const v = me(0.18); if (!v) return; blip(v, 'square', 1800, v.t, 0.025, 0.25); v.done(0.1); }
+  function nope() { const v = me(0.3); if (!v) return; blip(v, 'triangle', 330, v.t, 0.12, 0.5); blip(v, 'triangle', 247, v.t + 0.13, 0.18, 0.5); v.done(0.5); }
+
   // ---------- NATURE: wind all the time, birds in the day, crickets and an owl at night ----------
   function bird() {
     const P = camera.position, a = rand(0, 6.28), r = rand(12, 35);
@@ -2788,7 +2857,7 @@ const Sound = (() => {
   }
   let volume = +(localStorage.getItem('zs-vol') ?? 0.7);
   function setVolume(v) { volume = v; localStorage.setItem('zs-vol', v); }
-  return { start, update, zombie, meow, hiss, squeak, caw, flap, toggleMute, setVolume, getVolume: () => volume };
+  return { start, update, zombie, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, toggleMute, setVolume, getVolume: () => volume };
 })();
 
 // =====================================================================
@@ -3354,14 +3423,14 @@ function pause() {
   startScreen.style.display = 'flex';
   startScreen.querySelector('.click').textContent = 'BACK TO GAME';
 }
-function resume() {
+function resume(withPad) {
   playing = true;
   Sound.start();
   document.body.classList.add('playing');
   startScreen.style.display = 'none';
-  lockMouse();
+  if (withPad !== true) lockMouse();   // with a controller you don't need the mouse
 }
-startScreen.addEventListener('click', resume);
+startScreen.addEventListener('click', () => resume());
 gameoverScreen.addEventListener('click', () => { restart(); gameoverScreen.style.display = 'none'; resume(); });
 let wasLocked = false;
 document.addEventListener('pointerlockchange', () => {
@@ -3394,6 +3463,69 @@ function edgeTurn(dt) {
   if (mouseY < edge) camPitch = Math.max(-1.4, camPitch - turn * 0.6 * dt * (1 - mouseY / edge));
   if (mouseY > innerHeight - edge) camPitch = Math.min(1.4, camPitch + turn * 0.6 * dt * (1 - (innerHeight - mouseY) / edge));
 }
+
+// =====================================================================
+//  GAME CONTROLLER (PS5, PS4, Xbox or any other controller the browser knows)
+// =====================================================================
+//   Left stick: walk (push it in = sprint)    Right stick: look around
+//   R2: attack / eat     ✕ (A): jump     ○ (B): hold to sneak     □ (X): drop item
+//   △ (Y): change view   R1 / L1 or D-pad ◀ ▶: hotbar   D-pad ▲: sound on/off   D-pad ▼: graphics
+//   Options (Menu): pause / play
+// Browsers only allow controllers on https:// pages (or files on your own computer).
+const padSupported = typeof navigator.getGamepads === 'function';
+const BTN = { cross: 0, circle: 1, square: 2, triangle: 3, L1: 4, R1: 5, L2: 6, R2: 7, share: 8, options: 9, L3: 10, R3: 11, up: 12, down: 13, left: 14, right: 15 };
+const pad = { connected: false, moveX: 0, moveZ: 0, jump: false, sneak: false, sprint: false, prev: [] };
+let padName = '';
+function activePad() {
+  if (!padSupported) return null;
+  for (const g of navigator.getGamepads()) if (g && g.connected) return g;
+  return null;
+}
+const stick = (v, dz = 0.15) => Math.abs(v) < dz ? 0 : Math.sign(v) * (Math.abs(v) - dz) / (1 - dz);   // ignore tiny wobbles of the sticks
+function pollPad(dt) {
+  const g = activePad();
+  if (!g) { if (pad.connected) { pad.connected = false; Object.assign(pad, { moveX: 0, moveZ: 0, jump: false, sneak: false, sprint: false }); } return; }
+  if (!pad.connected) {
+    pad.connected = true; padName = g.id;
+    showMsg('🎮 Controller connected! Press ✕ to play. (Options = pause)', 4000);
+  }
+  const down = i => !!(g.buttons[i] && (g.buttons[i].pressed || g.buttons[i].value > 0.5));
+  const pressed = i => down(i) && !pad.prev[i];   // just pushed this frame
+  // --- menus: start, pause, game over ---
+  if (!playing) {
+    if (gameoverScreen.style.display === 'flex') { if (pressed(BTN.cross) || pressed(BTN.options)) { restart(); gameoverScreen.style.display = 'none'; resume(true); } }
+    else if (!dead && (pressed(BTN.cross) || pressed(BTN.options))) resume(true);
+  } else {
+    // --- walking and looking ---
+    pad.moveX = stick(g.axes[0] || 0); pad.moveZ = stick(g.axes[1] || 0);
+    const lx = stick(g.axes[2] || 0), ly = stick(g.axes[3] || 0);
+    const turn = 1.2 + sensitivity * 0.35;                       // the Mouse speed slider changes this too
+    camYaw -= lx * Math.abs(lx) * turn * dt;                     // gentle near the middle, fast at the edge
+    camPitch = clamp(camPitch + ly * Math.abs(ly) * turn * 0.7 * dt, -1.4, 1.4);
+    pad.jump = down(BTN.cross);
+    pad.sneak = down(BTN.circle);
+    if (pressed(BTN.L3)) pad.sprint = true;                      // push the stick in to sprint, until you stop
+    if (Math.hypot(pad.moveX, pad.moveZ) < 0.2) pad.sprint = false;
+    // --- buttons ---
+    if (pressed(BTN.R2)) useItem();
+    if (pressed(BTN.square)) dropItem();
+    if (pressed(BTN.triangle)) setView((view + 1) % 3);
+    if (pressed(BTN.R1) || pressed(BTN.right)) selectSlot(selected + 1);
+    if (pressed(BTN.L1) || pressed(BTN.left)) selectSlot(selected - 1);
+    if (pressed(BTN.up)) showMsg(Sound.toggleMute() ? '🔇 Sound off' : '🔊 Sound on', 2000);
+    if (pressed(BTN.down)) setFancy(!fancy);
+    if (pressed(BTN.options)) { pause(); pad.prev = g.buttons.map((b, i) => down(i)); return; }
+  }
+  pad.prev = g.buttons.map((b, i) => down(i));
+}
+// the controller shakes when a zombie hits you (if it can)
+function rumble(strong, ms) {
+  const g = activePad();
+  try { if (g && g.vibrationActuator) g.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: strong * 0.6 }); } catch (e) {}
+}
+addEventListener('gamepaddisconnected', () => { if (!activePad()) showMsg('🎮 Controller disconnected', 2500); });
+// on a page without https the browser hides controllers: tell the player once, when the game starts
+if (!padSupported) document.getElementById('padNote').style.display = 'block';
 
 // =====================================================================
 //  FIGHTING
@@ -3475,7 +3607,9 @@ function renderHotbar() {
 }
 let nameTimer;
 function selectSlot(i) {
+  const was = selected;
   selected = (i + 9) % 9;
+  if (selected !== was) Sound.click();
   renderHotbar(); updateHeld();
   const el = document.getElementById('itemName');
   el.textContent = slots[selected] ? ITEMS[slots[selected].type].name : 'Empty hand (punch)';
@@ -3561,6 +3695,11 @@ function updateEating(dt) {
   const it = slots[eating.slot];
   if (dead || selected !== eating.slot || !it || it.type !== eating.type) { eating = null; return; }   // switched item: stop eating
   eating.t += dt;
+  eating.bite = (eating.bite ?? 0.05) - dt;
+  if (eating.bite <= 0 && eating.t < eating.dur - 0.1) {   // munch, munch (or slurp, or rip the bandage)
+    eating.bite = eating.type === 'pills' ? 0.45 : rand(0.24, 0.32);
+    Sound.bite(eating.type);
+  }
   crumbT -= dt;
   if (crumbT <= 0) {   // crumbs fly out of your mouth
     crumbT = 0.09;
@@ -3572,6 +3711,7 @@ function updateEating(dt) {
   if (eating.t >= eating.dur) {
     const info = ITEMS[eating.type];
     health = Math.min(100, health + info.heal);
+    Sound.healed(eating.type);
     showMsg(`${info.icon} +${info.heal} health`, 1500);
     if (--it.count <= 0) slots[eating.slot] = null;
     renderHotbar(); updateHeld();
@@ -3580,6 +3720,8 @@ function updateEating(dt) {
 }
 function attack(weapon, now) {
   punchT = PUNCH_TIME; punchCd = now + weapon.cooldown;
+  const wType = slots[selected]?.type || 'fist';
+  Sound.swing(wType);
   const fx = view === 0 ? -Math.sin(camYaw) : Math.sin(player.rotation.y);
   const fz = view === 0 ? -Math.cos(camYaw) : Math.cos(player.rotation.y);
   let best = null, bestD = 1e9;
@@ -3593,6 +3735,7 @@ function attack(weapon, now) {
   if (!best) return;
   const dx = best.root.position.x - player.position.x, dz = best.root.position.z - player.position.z, d = Math.hypot(dx, dz) || 1;
   if (view !== 0) player.rotation.y = Math.atan2(dx, dz);   // turn to face who you hit
+  Sound.hit(wType, best.root.position);
   best.hp -= weapon.damage; best.flash = 0.2; best.recoil = 0.5; best.angry = true;
   { const b = best.root.position, h = best.root.scale.y; for (let i = 0; i < 7; i++) spawnBit(b.x - dx / d * 0.2, b.y + 1.3 * h, b.z - dz / d * 0.2, pick([0x5a1a1a, 0x7a2020, 0x6e8f5e]), 0.07, 0.5, 1.5, 2); }
   const push = 6 + weapon.damage * 3;
@@ -3636,6 +3779,7 @@ function dropItem() {
   s.count--;
   if (s.count <= 0) slots[selected] = null;
   renderHotbar(); updateHeld();
+  Sound.drop();
   showMsg(`Dropped ${ITEMS[s.type].icon} ${ITEMS[s.type].name}`, 1200);
 }
 // pick a random open spot (not inside anything)
@@ -3675,9 +3819,14 @@ function updatePickups(dt) {
     if (dx * dx + dz * dz < 1.6 && Math.abs(p.baseY - 0.5 - player.position.y) < 2.2) {
       if (addItem(p.type)) {
         showMsg(`Picked up ${ITEMS[p.type].icon} ${ITEMS[p.type].name}`, 1800);
+        Sound.pickup(p.type);
         scene.remove(p.g); pickups.splice(i, 1);
-      } else showMsg('Your hotbar is full!', 1000);
-    }
+      } else {
+        showMsg('Your hotbar is full!', 1000);
+        if (!p.fullBeep) Sound.nope();   // beep once, not every frame
+        p.fullBeep = true;
+      }
+    } else p.fullBeep = false;
   }
   // once in a while something new turns up (not very often!)
   lootTimer += dt;
@@ -3692,6 +3841,7 @@ function hurt(amount, dirX, dirZ) {
   if (dead) return;
   health = Math.max(0, health - amount);
   lastHurt = 0; hurtFlash = 1; shake = 0.25;
+  rumble(Math.min(1, 0.35 + amount / 25), 180);   // the controller shakes
   hurtRed = 0.35; hurtRoll = pick([-1, 1]) * 0.14;        // you flash red and your view tilts, like in Minecraft
   player.position.x += dirX * 0.6; player.position.z += dirZ * 0.6;
   if (onGround) vel.y = 3.5;                              // knocked back a little hop
@@ -3932,12 +4082,14 @@ function update(dt) {
     if (keys.KeyS) input.z += 1;
     if (keys.KeyA) input.x -= 1;
     if (keys.KeyD) input.x += 1;
+    input.x += pad.moveX; input.z += pad.moveZ;   // controller stick
   }
-  const moving = input.lengthSq() > 0;
-  sneaking = playing && !!keys.KeyC;
-  if (stamina <= 0) sprintLatch = false;
-  const running = moving && (keys.ShiftLeft || keys.ShiftRight || sprintLatch) && stamina > 0 && !sneaking && !eating;
-  const speed = sneaking ? 2.4 : eating ? 2.6 : running ? 12 : 6;   // sneaking and eating make you slow
+  const moving = input.lengthSq() > 0.0001;
+  const push = Math.min(1, input.length());        // a stick pushed only a little = walk slowly
+  sneaking = playing && (!!keys.KeyC || pad.sneak);
+  if (stamina <= 0) { sprintLatch = false; pad.sprint = false; }
+  const running = moving && (keys.ShiftLeft || keys.ShiftRight || sprintLatch || pad.sprint) && stamina > 0 && !sneaking && !eating;
+  const speed = (sneaking ? 2.4 : eating ? 2.6 : running ? 12 : 6) * Math.max(0.35, push);   // sneaking and eating make you slow
 
   if (moving) {
     input.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), camYaw);
@@ -3960,7 +4112,7 @@ function update(dt) {
 
   // jumping, gravity, walking over hills and standing on top of things
   const gy = playerGround(player.position.x, player.position.z, player.position.y);
-  if (playing && keys.Space && onGround) { vel.y = 9; onGround = false; }
+  if (playing && (keys.Space || pad.jump) && onGround) { vel.y = 9; onGround = false; }
   vel.y -= 25 * dt;
   player.position.y += vel.y * dt;
   if (player.position.y <= gy) {
@@ -4064,6 +4216,7 @@ function loop() {
     perfT += realDt; perfFrames++;
     if (perfT > 4) { perfChecked = true; if (fancy && perfFrames / perfT < 28) setFancy(false); }
   }
+  pollPad(dt);
   update(dt);
   Sound.update(dt);
   renderer.render(scene, camera);
