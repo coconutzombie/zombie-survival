@@ -1488,10 +1488,14 @@ function addBuilding(x, z, w, d, floors, style, rot, opts = {}) {
     box(w * 0.8, 0.1, 1.8, pick([0xb03a2e, 0x2e7d4a, 0x2a5a9a, 0xc9a227]), 0, 0, 0.9, hinge);
     hinge.rotation.x = Math.random() < 0.25 ? 0.9 : 0.25;   // some awnings are hanging down, broken
     const signMat = shopSign(name, pick(['#7a1a1a', '#1a3a6a', '#2a5a2a', '#5a2a6a', '#333']));
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(Math.min(w * 0.7, 9), 1, 0.12), [M(0x222222), M(0x222222), M(0x222222), M(0x222222), signMat, M(0x222222)]);
-    sign.position.set(0, 3.9, d / 2 + 0.12);
-    if (Math.random() < 0.3) { sign.rotation.z = rand(-0.35, 0.35); sign.position.y -= 0.3; }
+    // the sign hangs out in front of the wall (clear of the ledge, the roof edge and the awning) on two metal arms
+    const SW = Math.min(w * 0.7, 9), SY = 3.85, SZ = d / 2 + 0.38;
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(SW, 0.9, 0.12), [M(0x222222), M(0x222222), M(0x222222), M(0x222222), signMat, M(0x222222)]);
+    sign.position.set(0, SY, SZ);
+    // some are crooked, but only so much that the low end stays above the awning
+    if (Math.random() < 0.3) sign.rotation.z = pick([-1, 1]) * rand(0.5, 1) * Math.asin(Math.min(0.5, 0.5 / SW));
     g.add(sign);
+    for (const ax of [-SW * 0.35, SW * 0.35]) box(0.07, 0.07, SZ - d / 2, 0x2a2a2a, ax, SY + ax * Math.tan(sign.rotation.z), d / 2 + (SZ - d / 2) / 2 - 0.03, g);
     for (let k = 0; k < 6; k++) box(rand(0.1, 0.3), 0.03, rand(0.1, 0.3), 0x9ab8c8, rand(-w / 3, w / 3), 0.14, d / 2 + rand(0.4, 2), g); // broken glass
   } else {
     // a broken front door hanging open, a little roof and steps
@@ -2347,14 +2351,7 @@ function dressUp(parts, L, mat) {
     box(0.1, 0.1, 0.02, 0xffffff, -0.15, 0.35, Z, g); box(0.1, 0.1, 0.02, 0xffffff, 0.15, 0.35, Z, g);   // eyes
     box(0.06, 0.1, 0.02, C('eyes'), -0.13, 0.35, Z + 0.005, g); box(0.06, 0.1, 0.02, C('eyes'), 0.13, 0.35, Z + 0.005, g);
     if (L.girl) { box(0.04, 0.05, 0.02, 0x1a1a1a, -0.2, 0.42, Z + 0.005, g); box(0.04, 0.05, 0.02, 0x1a1a1a, 0.2, 0.42, Z + 0.005, g); }   // eyelashes
-    const lip = L.girl ? 0xc0504a : 0x9a4a3a;
-    switch (S('mouth')) {
-      case 'Smile': box(0.16, 0.04, 0.02, lip, 0, 0.16, Z + 0.005, g); box(0.04, 0.04, 0.02, lip, -0.1, 0.18, Z + 0.005, g); box(0.04, 0.04, 0.02, lip, 0.1, 0.18, Z + 0.005, g); break;
-      case 'Big grin': box(0.26, 0.09, 0.02, 0x4a1a1a, 0, 0.16, Z + 0.005, g); box(0.22, 0.03, 0.02, 0xffffff, 0, 0.185, Z + 0.01, g); break;
-      case 'Calm': box(0.12, 0.03, 0.02, lip, 0, 0.16, Z + 0.005, g); break;
-      case 'Surprised': box(0.08, 0.1, 0.02, 0x4a1a1a, 0, 0.15, Z + 0.005, g); break;
-      case 'Tongue out': box(0.16, 0.04, 0.02, lip, 0, 0.17, Z + 0.005, g); box(0.08, 0.08, 0.03, 0xe06a7a, 0.03, 0.13, Z + 0.01, g); break;
-    }
+    // (the mouth is made in buildFace, so it can change when you're scared)
     switch (S('cheeks')) {
       case 'Freckles': for (const s of [-1, 1]) for (const [x, y] of [[0.17, 0.27], [0.22, 0.24], [0.12, 0.23]]) box(0.03, 0.03, 0.02, shade(skin, 0.7), s * x, y, Z + 0.003, g); break;
       case 'Rosy': box(0.1, 0.05, 0.02, 0xf08a8a, -0.2, 0.24, Z + 0.002, g); box(0.1, 0.05, 0.02, 0xf08a8a, 0.2, 0.24, Z + 0.002, g); break;
@@ -2449,15 +2446,43 @@ function buildFace(head, L, skin, hair, mat, S) {
     tmp.geometry.dispose();
     m.position.set(x, y, z); face.add(m); return m;
   };
+  const into = (grp, m) => { face.remove(m); grp.add(m); return m; };
   const lids = [-1, 1].map(s => bit(0.12, 0.12, 0.012, shade(skin, 0.93), s * 0.15, 0.41, Z + 0.011, true));
   const brows = [-1, 1].map(s => bit(0.15, 0.035, 0.02, shade(hair, 0.85), s * 0.15, 0.44, Z + 0.008));
-  // the mouth opening (a dark gap with a bit of teeth on top), it opens a little when breathing or worried
+  // the mouth you picked in the character maker (hidden when you're scared)
+  const lip = L.girl ? 0xc0504a : 0x9a4a3a, rest = new THREE.Group(); face.add(rest);
+  const R = (w, h, d, c, x, y, z) => into(rest, bit(w, h, d, c, x, y, z));
+  switch (S('mouth')) {
+    case 'Smile': R(0.16, 0.04, 0.02, lip, 0, 0.16, Z + 0.005); R(0.04, 0.04, 0.02, lip, -0.1, 0.18, Z + 0.005); R(0.04, 0.04, 0.02, lip, 0.1, 0.18, Z + 0.005); break;
+    case 'Big grin': R(0.26, 0.09, 0.02, 0x4a1a1a, 0, 0.16, Z + 0.005); R(0.22, 0.03, 0.02, 0xffffff, 0, 0.185, Z + 0.01); break;
+    case 'Calm': R(0.12, 0.03, 0.02, lip, 0, 0.16, Z + 0.005); break;
+    case 'Surprised': R(0.08, 0.1, 0.02, 0x4a1a1a, 0, 0.15, Z + 0.005); break;
+    case 'Tongue out': R(0.16, 0.04, 0.02, lip, 0, 0.17, Z + 0.005); R(0.08, 0.08, 0.03, 0xe06a7a, 0.03, 0.13, Z + 0.01); break;
+  }
+  // the mouth opening (a dark gap with a bit of teeth on top), it opens a little when breathing
   const mouth = new THREE.Group(); mouth.position.set(0, 0.165, Z + 0.012); face.add(mouth);
-  const gap = bit(0.11, 0.08, 0.01, 0x3a1414, 0, -0.04, 0, true); face.remove(gap); mouth.add(gap); gap.position.set(0, 0, 0);
-  const teeth = bit(0.09, 0.02, 0.01, 0xf2f2f2, 0, -0.01, 0.002); face.remove(teeth); mouth.add(teeth);
+  const gap = into(mouth, bit(0.11, 0.08, 0.01, 0x3a1414, 0, -0.04, 0, true)); gap.position.set(0, 0, 0);
+  into(mouth, bit(0.09, 0.02, 0.01, 0xf2f2f2, 0, -0.01, 0.002));
   mouth.scale.y = 0.01;
+  // SCARED: a wobbly frown with the mouth open (panting), eyes wide open, and a drop of sweat
+  const scared = new THREE.Group(); face.add(scared);
+  const SC = (w, h, d, c, x, y, z) => into(scared, bit(w, h, d, c, x, y, z));
+  const pant = new THREE.Group(); pant.position.set(0, 0.185, Z + 0.006); scared.add(pant);
+  into(pant, bit(0.14, 0.075, 0.02, 0x3a1414, 0, 0, 0, true));                       // open mouth, top edge stays put
+  into(pant, bit(0.12, 0.02, 0.02, 0xf2f2f2, 0, -0.005, 0.003));                     // top teeth
+  for (const s of [-1, 1]) {                                                         // corners pulled DOWN (a frown)
+    SC(0.04, 0.035, 0.02, lip, s * 0.085, 0.175, Z + 0.006);
+    SC(0.035, 0.04, 0.02, lip, s * 0.115, 0.145, Z + 0.006);
+  }
+  SC(0.14, 0.025, 0.02, lip, 0, 0.198, Z + 0.006);                                   // top lip
+  const wide = [-1, 1].map(s => SC(0.1, 0.04, 0.02, 0xffffff, s * 0.15, 0.418, Z)); // white above the eyes: eyes wide open
+  const sweat = new THREE.Group(); sweat.position.set(0.255, 0.46, Z + 0.012); scared.add(sweat);
+  into(sweat, bit(0.05, 0.06, 0.012, 0x9fdcff, 0, 0, 0));
+  into(sweat, bit(0.025, 0.03, 0.012, 0x9fdcff, 0, 0.04, 0));
+  into(sweat, bit(0.02, 0.02, 0.013, 0xe8f8ff, -0.01, 0.005, 0.001));                // shine
+  scared.visible = false;
   const busyMouth = ['Big grin', 'Surprised', 'Tongue out'].includes(S('mouth'));   // those already have an open mouth
-  face.userData = { lids, brows, mouth, busyMouth, blinkT: rand(1, 4), blink: 0, breathT: rand(2, 6), open: 0, worry: 0 };
+  face.userData = { lids, brows, mouth, rest, scared, pant, wide, sweat, busyMouth, blinkT: rand(1, 4), blink: 0, breathT: rand(2, 6), open: 0, worry: 0, sweatT: 0 };
   head.add(face); head.userData.face = face;
 }
 // moves the face every frame: blinks now and then, mouth opens a bit to breathe, worried when zombies chase you
@@ -2474,13 +2499,27 @@ function animateFace(head, dt, worried) {
   f.breathT -= dt;
   if (f.breathT <= 0) f.breathT = rand(3, 7);
   const breath = f.breathT > 1.4 ? 0 : Math.sin((f.breathT / 1.4) * Math.PI);   // a soft open-close
-  f.worry = ease(f.worry, worried ? 1 : 0, 3, dt);
-  const open = f.busyMouth ? 0 : Math.max(breath * 0.45, f.worry * (0.75 + 0.15 * Math.sin(performance.now() * 0.006)));
-  f.mouth.scale.set(1 - f.worry * 0.25, Math.max(0.01, open), 1); f.mouth.visible = open > 0.03;
-  // eyebrows: inner ends go up and the brows lift when worried
+  f.worry = ease(f.worry, worried ? 1 : 0, 4, dt);
+  const scared = f.worry > 0.35;
+  f.rest.visible = !scared; f.scared.visible = scared;
+  const open = f.busyMouth || scared ? 0 : breath * 0.45;
+  f.mouth.scale.y = Math.max(0.01, open); f.mouth.visible = open > 0.03;
+  if (scared) {
+    // panting fast, with a little shiver
+    const now = performance.now() * 0.001;
+    f.pant.scale.set(1 + 0.04 * Math.sin(now * 31), 0.65 + 0.35 * Math.abs(Math.sin(now * 5.5)), 1);
+    f.pant.position.x = 0.006 * Math.sin(now * 23);
+    for (const w of f.wide) w.visible = shut < 0.02;
+    // the sweat drop runs down the side of your forehead, then a new one comes
+    f.sweatT = (f.sweatT + dt) % 1.6;
+    const k = f.sweatT / 1.6;
+    f.sweat.position.y = 0.46 - k * 0.2;
+    f.sweat.scale.setScalar(k < 0.15 ? k / 0.15 : k > 0.85 ? (1 - k) / 0.15 : 1);
+  }
+  // eyebrows: inner ends go up a lot and the brows lift when worried
   const [bL, bR] = f.brows;
-  bL.rotation.z = f.worry * 0.4; bR.rotation.z = -f.worry * 0.4;
-  bL.position.y = bR.position.y = 0.44 + f.worry * 0.01;
+  bL.rotation.z = f.worry * 0.5; bR.rotation.z = -f.worry * 0.5;
+  bL.position.y = bR.position.y = 0.44 - f.worry * 0.005;
 }
 function applyLook() {
   dressUp({ upper, head, armL, armR, legL, legR }, look, playerMat);
@@ -2620,17 +2659,21 @@ const Sound = (() => {
     if (dist > range) return null;
     camera.getWorldDirection(fwd);
     const fl = Math.hypot(fwd.x, fwd.z) || 1;
-    return { pan: clamp((dx * -fwd.z / fl + dz * fwd.x / fl) / (dist || 1), -1, 1) * 0.75, vol: Math.pow(1 - dist / range, 2) / (1 + dist * 0.05) };
+    return { dist, pan: clamp((dx * -fwd.z / fl + dz * fwd.x / fl) / (dist || 1), -1, 1) * 0.75, vol: Math.pow(1 - dist / range, 2) / (1 + dist * 0.05) };
   }
   // a new sound somewhere in the world. Returns where to plug it in, and the time it starts.
+  // Far away sounds are quieter AND more muffled (the air soaks up the high, sharp part), like in real life.
   function voice(x, y, z, range, vol = 1) {
-    if (!ctx || muted || !playing || active > 20) return null;
+    if (!ctx || muted || !playing || active > 24) return null;
     const s = place(x, y, z, range); if (!s || s.vol * vol < 0.005) return null;
     const g = ctx.createGain(); g.gain.value = s.vol * vol;
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.Q.value = 0.5;
+    air.frequency.value = clamp(14000 / (1 + s.dist * 0.3), 650, 14000);
+    g.connect(air);
     let p = null;
-    if (ctx.createStereoPanner) { p = ctx.createStereoPanner(); p.pan.value = s.pan; g.connect(p).connect(master); } else g.connect(master);
+    if (ctx.createStereoPanner) { p = ctx.createStereoPanner(); p.pan.value = s.pan; air.connect(p).connect(master); } else air.connect(master);
     active++;
-    return { in: g, t: ctx.currentTime + 0.01, done(sec) { setTimeout(() => { active--; g.disconnect(); if (p) p.disconnect(); }, sec * 1000 + 150); } };
+    return { in: g, t: ctx.currentTime + 0.01, dist: s.dist, done(sec) { setTimeout(() => { active--; g.disconnect(); air.disconnect(); if (p) p.disconnect(); }, sec * 1000 + 150); } };
   }
   // helpers: make a sound fade in, stay, then fade out
   function env(param, t, attack, hold, release, peak) {
@@ -2643,27 +2686,86 @@ const Sound = (() => {
   const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
 
   // ---------- ZOMBIES: groans, growls, snarls when they attack, grunts when hit ----------
+  // A real zombie voice isn't a clean tone: it's a broken, croaky throat. So it's made of:
+  //  - a low buzz whose pitch keeps wobbling unevenly (sick, not singing)
+  //  - a "croak" one octave lower, and a rattle (the voice chops on and off quickly, like a creaky door)
+  //  - two mouth filters that move from "uuh" to "aah" and back (that's what makes it sound like a voice)
+  //  - raspy, wet breath on top, and sometimes a gurgle
   function zombie(p, mood, pitch = 1) {
-    const range = { idle: 32, angry: 40, attack: 25, hurt: 25, die: 35 }[mood];
-    const v = voice(p.x, p.y + 1.4, p.z, range, { idle: 0.28, angry: 0.42, attack: 0.5, hurt: 0.65, die: 0.5 }[mood]); if (!v) return;
-    const t = v.t, dur = { idle: rand(1.3, 2.2), angry: rand(0.8, 1.4), attack: 0.45, hurt: 0.3, die: 1.8 }[mood];
-    const f0 = { idle: 70, angry: 85, attack: 120, hurt: 115, die: 90 }[mood] * pitch * rand(0.92, 1.08);
-    const o = osc('sawtooth', f0, t, dur);
-    if (mood === 'die') o.frequency.exponentialRampToValueAtTime(f0 * 0.45, t + dur);
-    else o.frequency.linearRampToValueAtTime(f0 * rand(0.75, 1.2), t + dur);
-    const wob = osc('sine', rand(5, 9), t, dur), wg = gain(f0 * 0.1); wob.connect(wg).connect(o.frequency);   // shaky voice
+    const range = { idle: 34, angry: 42, attack: 25, hurt: 25, die: 35 }[mood];
+    const v = voice(p.x, p.y + 1.4, p.z, range, { idle: 0.34, angry: 0.6, attack: 0.5, hurt: 0.8, die: 0.55 }[mood]); if (!v) return;
+    const loud = mood === 'attack' || mood === 'hurt';
+    // groans often start with a slow, raspy breath in ("hhhhh...")
+    const inhale = (mood === 'idle' || mood === 'angry') && Math.random() < 0.55 ? rand(0.35, 0.55) : 0;
+    if (inhale) {
+      const n = noise(v.t, inhale), bp = filter('bandpass', 1800 * pitch, 1.2), eg = gain(0);
+      bp.frequency.linearRampToValueAtTime(2600 * pitch, v.t + inhale);
+      eg.gain.setValueAtTime(0.0001, v.t); eg.gain.linearRampToValueAtTime(0.35, v.t + inhale * 0.85); eg.gain.linearRampToValueAtTime(0.0001, v.t + inhale);
+      n.connect(bp).connect(eg).connect(v.in);
+    }
+    const t = v.t + inhale, dur = { idle: rand(1.4, 2.4), angry: rand(0.9, 1.5), attack: rand(0.4, 0.55), hurt: rand(0.25, 0.35), die: rand(1.6, 2.1) }[mood];
+    const f0 = { idle: 62, angry: 76, attack: 100, hurt: 108, die: 82 }[mood] * pitch * rand(0.9, 1.1);
+    // the throat buzz and its croak, with a pitch that goes up and falls away
+    const o = osc('sawtooth', f0, t, dur), sub = osc('square', f0 / 2, t, dur);
+    const curve = mood === 'die' ? [[1.1, 0.15], [0.4, 1]] : loud ? [[1.35, 0.25], [0.85, 1]] : [[rand(1.05, 1.25), rand(0.25, 0.45)], [rand(0.7, 0.85), 1]];
+    for (const [k, at] of curve) { o.frequency.linearRampToValueAtTime(f0 * k, t + dur * at); sub.frequency.linearRampToValueAtTime(f0 * k / 2, t + dur * at); }
+    // uneven wobble: slow noise pushes the pitch around
+    const jit = noise(t, dur), jl = filter('lowpass', 22, 0.7), jg = gain(f0 * 5), jg2 = gain(f0 * 2.5);   // (slow noise is very quiet, so it needs a big boost)
+    jit.connect(jl); jl.connect(jg).connect(o.frequency); jl.connect(jg2).connect(sub.frequency);
+    // the rattle: the throat chops on and off 20-35 times a second
+    const throat = gain(0.55), fry = osc('square', rand(20, 35), t, dur), fg = gain(0.45);
+    fry.connect(fg).connect(throat.gain);
     const rough = ctx.createWaveShaper(); rough.curve = growlCurve;
-    // the "mouth": a filter that opens and closes, like "uuhhh-aaahhh"
-    const mouth = filter('bandpass', 380, 2.2);
-    mouth.frequency.setValueAtTime(380, t);
-    mouth.frequency.linearRampToValueAtTime(mood === 'attack' || mood === 'hurt' ? 1500 : 900, t + dur * 0.4);
-    mouth.frequency.linearRampToValueAtTime(420, t + dur);
-    const breath = noise(t, dur), bf = filter('bandpass', 1000, 0.8), bg = gain(0.5);
-    const eg = gain(0); env(eg.gain, t, mood === 'attack' || mood === 'hurt' ? 0.03 : 0.12, dur - 0.35, 0.3, 2.2);
-    const soft = filter('lowpass', 1300, 0.5);   // takes away the harsh buzzy part
-    o.connect(rough).connect(mouth); breath.connect(bf).connect(bg).connect(mouth);
-    mouth.connect(soft).connect(eg).connect(v.in);
-    v.done(dur + 0.3);
+    const subG = gain(mood === 'idle' || mood === 'die' ? 0.55 : 0.35);
+    o.connect(rough).connect(throat); sub.connect(subG).connect(throat);
+    // breath: raspy noise that goes through the same mouth, so the groan sounds hoarse
+    const br = noise(t, dur), bf = filter('bandpass', 1300, 0.7), bg = gain(loud ? 0.75 : 0.5);
+    br.connect(bf).connect(bg);
+    // the mouth: two filters (like the shapes your mouth makes for "uuh" and "aah")
+    const open = loud ? 1 : rand(0.45, 0.8);
+    const F1 = filter('bandpass', 420, 4), F2 = filter('bandpass', 950, 5), f2g = gain(0.6);
+    F1.frequency.setValueAtTime(380, t); F1.frequency.linearRampToValueAtTime(380 + 420 * open, t + dur * 0.35); F1.frequency.linearRampToValueAtTime(400, t + dur);
+    F2.frequency.setValueAtTime(850, t); F2.frequency.linearRampToValueAtTime(850 + 600 * open, t + dur * 0.35); F2.frequency.linearRampToValueAtTime(800, t + dur);
+    const mix = gain(1);
+    for (const src of [throat, bg]) { src.connect(F1); src.connect(F2); }
+    F1.connect(mix); F2.connect(f2g).connect(mix);
+    // wet gurgle in the throat (not every time)
+    if (mood === 'die' || Math.random() < 0.4) {
+      const gn = noise(t, dur), gl = filter('lowpass', 500, 2), gg = gain(0), lfo = osc('sine', rand(9, 15), t, dur), lg = gain(0.5);
+      lfo.connect(lg).connect(gg.gain);
+      gn.connect(gl).connect(gg).connect(mix);
+    }
+    const eg = gain(0); env(eg.gain, t, loud ? 0.025 : rand(0.1, 0.2), dur - 0.35, 0.3, 3.2);
+    const soft = filter('lowpass', loud ? 2600 : 1900, 0.5);
+    mix.connect(soft).connect(eg).connect(v.in);
+    v.done(inhale + dur + 0.3);
+  }
+  // close-up: the raspy panting of a zombie right behind you
+  function rasp(p, pitch = 1) {
+    const v = voice(p.x, p.y + 1.4, p.z, 12, 0.42); if (!v) return;
+    const n = 1 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < n; i++) {
+      const t = v.t + i * rand(0.38, 0.5), d = rand(0.22, 0.32);
+      const nz = noise(t, d), bp = filter('bandpass', rand(900, 1300) * pitch, 2.5), eg = gain(0);
+      const buzz = osc('sawtooth', 55 * pitch, t, d), bz = gain(0.25), rough = ctx.createWaveShaper(); rough.curve = growlCurve;
+      env(eg.gain, t, 0.04, d * 0.3, d * 0.6, 1.6);
+      nz.connect(bp); buzz.connect(rough).connect(bz).connect(bp); bp.connect(eg).connect(v.in);
+    }
+    v.done(1.2);
+  }
+  // footsteps: a heavy, dragging shuffle (brutes stomp)
+  function zstep(p, brute) {
+    const v = voice(p.x, p.y, p.z, 16, brute ? 0.5 : 0.4); if (!v) return;
+    const t = v.t;
+    const thud = noise(t, 0.12), tl = filter('lowpass', brute ? 160 : 230, 1), tg = gain(0);
+    env(tg.gain, t, 0.005, 0.02, 0.1, brute ? 3.2 : 2.2);
+    thud.connect(tl).connect(tg).connect(v.in);
+    if (Math.random() < 0.6) {   // the foot drags along the ground
+      const d = rand(0.18, 0.32), sc = noise(t + 0.03, d), sf = filter('bandpass', rand(1400, 2200), 0.9), sg = gain(0);
+      env(sg.gain, t + 0.03, 0.04, d * 0.4, d * 0.5, 0.35);
+      sc.connect(sf).connect(sg).connect(v.in);
+    }
+    v.done(0.5);
   }
 
   // ---------- CATS: meow, and hiss when scared ----------
@@ -2857,7 +2959,7 @@ const Sound = (() => {
   }
   let volume = +(localStorage.getItem('zs-vol') ?? 0.7);
   function setVolume(v) { volume = v; localStorage.setItem('zs-vol', v); }
-  return { start, update, zombie, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, toggleMute, setVolume, getVolume: () => volume };
+  return { start, update, zombie, rasp, zstep, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, toggleMute, setVolume, getVolume: () => volume };
 })();
 
 // =====================================================================
@@ -3913,7 +4015,14 @@ function updateZombies(dt) {
     z.voice = z.voice || rand(0.8, 1.25);
     z.groanT = (z.groanT ?? rand(3, 20)) - dt;
     if (z.angry && !wasAngry) { Sound.zombie(p, 'angry', z.voice); z.groanT = rand(4, 7); }
-    else if (z.groanT <= 0) { z.groanT = z.angry ? rand(5, 9) : rand(14, 28); Sound.zombie(p, z.angry ? 'angry' : 'idle', z.voice); }
+    else if (z.groanT <= 0) {
+      // the closer a hungry zombie gets, the more it growls (so you hear it coming)
+      z.groanT = z.angry ? (dist < 15 ? rand(2.5, 4.5) : rand(5, 9)) : rand(14, 28);
+      Sound.zombie(p, z.angry ? 'angry' : 'idle', z.voice);
+    }
+    // right behind you: raspy panting in between the growls
+    z.raspT = (z.raspT ?? rand(1, 2)) - dt;
+    if (z.raspT <= 0) { z.raspT = rand(1.4, 2.4); if (z.angry && dist < 9 && z.groanT > 0.8) Sound.rasp(p, z.voice); }
     let mx, mz, spd;
     if (z.angry) {
       mx = dx / dist; mz = dz / dist; spd = dist > 0.85 ? z.speed * (1 + 0.2 * night) : 0;   // faster at night!
@@ -3959,6 +4068,9 @@ function updateZombies(dt) {
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       z.root.rotation.y += diff * Math.min(1, dt * 5);
       z.walkT += dt * spd * 2.2;
+      // a footstep every time a foot comes down (only heard when they're close)
+      const step = Math.floor(z.walkT / Math.PI);
+      if (step !== z.lastStep) { z.lastStep = step; if (dist < 16) Sound.zstep(p, z.brute); }
     }
     const sw = Math.sin(z.walkT) * (moving ? 0.5 : 0);
     z.legL.rotation.x = sw; z.legR.rotation.x = -sw;
