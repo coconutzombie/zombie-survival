@@ -1864,7 +1864,71 @@ function quadrants(cx, cz) {
   return q;
 }
 const sizeTo = (min, max, step) => Math.floor(rand(min, max) / step) * step;
-function buildBlock(cx, cz, type) {
+// ---------- A building that FELL DOWN ----------
+// A big heap of rubble (you can jump up it), the back corner still standing with broken floors
+// and bent steel sticking out, a whole wall lying on the pile, and bricks all over the ground.
+function addRuin(x, z, w, d, floors, style, rot) {
+  const st = STYLES[style], dark = new THREE.Color(st.color).multiplyScalar(0.7).getHex();
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot;
+  const T = WALL_T, cols = [st.color, st.color, dark, 0x7d7a74, 0x6a6660, 0x5a5550], rust = 0x5a3a2a;
+  const wallPiece = (len, hgt, px, pz, alongX) => {
+    const m = texturedBox(alongX ? len : T, hgt, alongX ? T : len, style, Math.floor(rand(0, 4)) / 4, 0);
+    m.position.set(px, hgt / 2, pz); g.add(m);
+    solid(g, px, pz, alongX ? len / 2 : T / 2, alongX ? T / 2 : len / 2, hgt);
+  };
+  box(w + 1.5, 0.02, d + 1.5, 0x6e6a62, 0, 0.11, 0, g);                       // dust all around
+  box(w - 0.4, 0.2, d - 0.4, 0x7d7a74, 0, 0.1, 0, g);                         // what's left of the floor
+  // the back corner is still standing. The walls break off lower and lower, like broken teeth.
+  const tall = rand(7.5, 12);   // (it used to be a tall building, whatever was planned here)
+  let pos = -w / 2, hgt = tall;
+  while (pos < w / 2 - 0.6 && hgt > 0.7) { const len = Math.min(rand(1.5, 2.8), w / 2 - pos); wallPiece(len, hgt, pos + len / 2, -d / 2 + T / 2, true); pos += len; hgt *= rand(0.45, 0.72); }
+  pos = -d / 2 + T; hgt = tall * rand(0.75, 0.95);
+  while (pos < d / 2 - 0.6 && hgt > 0.7) { const len = Math.min(rand(1.5, 2.8), d / 2 - pos); wallPiece(len, hgt, -w / 2 + T / 2, pos + len / 2, false); pos += len; hgt *= rand(0.4, 0.7); }
+  // broken floors still hanging off the corner, with steel bars poking out of the edges
+  for (let y = GF; y < tall - 0.6; y += TILE_H) {
+    const len = rand(1.6, 3.2), dep = rand(1.4, 2.6);
+    const fl = new THREE.Group(); fl.position.set(-w / 2 + T, y, -d / 2 + T); g.add(fl);
+    box(len, 0.25, dep, 0x7d7a74, len / 2, 0, dep / 2, fl);
+    fl.rotation.z = -rand(0, 0.3);   // some are sagging down
+    for (let k = 0; k < 4; k++) { const b = box(rand(0.4, 1.1), 0.04, 0.04, rust, len + 0.3, rand(-0.08, 0.08), rand(0.2, dep - 0.2), fl); b.rotation.set(0, rand(-0.5, 0.5), rand(-0.6, 0.4)); }
+  }
+  // the big heap of rubble: layers that get smaller towards the top, made of broken chunks
+  const hx = rand(-0.05, 0.12) * w, hz = rand(0.02, 0.12) * d;
+  let y = 0;
+  for (const [fw, fd, lh] of [[0.9, 0.82, 0.75], [0.7, 0.62, 0.75], [0.48, 0.42, 0.7], [0.26, 0.24, 0.6]]) {
+    const hw = w * fw / 2, hd = d * fd / 2;
+    box(hw * 1.7, lh, hd * 1.7, pick([dark, 0x6a6660]), hx, y + lh / 2, hz, g);             // the inside of the pile
+    for (let i = 0, n = Math.round(16 * fw); i < n; i++) {
+      const bw = rand(0.8, 2.4), bh = rand(lh * 0.7, lh * 1.3), bd = rand(0.7, 2);
+      const c = box(bw, bh, bd, pick(cols), hx + rand(-hw + 0.5, hw - 0.5), y + bh / 2, hz + rand(-hd + 0.5, hd - 0.5), g);
+      c.rotation.set(rand(-0.25, 0.25), rand(0, 3.14), rand(-0.25, 0.25));
+    }
+    solid(g, hx, hz, hw * 0.85, hd * 0.85, y + lh);   // you can stand on each layer (jump up from one to the next)
+    y += lh;
+  }
+  // a whole wall (windows and all) fell over and is lying on the pile
+  const sw = Math.min(w * 0.6, 7), sh = Math.min(d * 0.7, rand(5, 7)), a = 0.32;
+  const slab = texturedBox(sw, sh, T * 1.3, style, 0, 0);
+  slab.rotation.x = -(Math.PI / 2 - a);
+  slab.position.set(hx + rand(-1, 1), 0.25 + Math.sin(a) * sh / 2, d / 2 + 0.6 - Math.cos(a) * sh / 2);
+  g.add(slab);
+  // steel beams sticking out of the pile
+  for (let i = 0; i < 3; i++) {
+    const b = box(0.16, 0.24, rand(3.5, 6), rust, hx + rand(-w / 5, w / 5), rand(1.2, 2.4), hz + rand(-d / 5, d / 5), g);
+    b.rotation.set(rand(-0.7, 0.7), rand(0, 3.14), rand(-0.3, 0.3));
+  }
+  // bricks and chunks that rolled off, all over the ground
+  for (let i = 0; i < 30; i++) {
+    const ang = rand(0, 6.28), r = rand(0.35, 0.58);
+    const c = box(rand(0.2, 0.55), rand(0.12, 0.28), rand(0.2, 0.45), pick(cols), clamp(hx + Math.cos(ang) * w * r, -w / 2 - 0.8, w / 2 + 0.8), 0.18, clamp(hz + Math.sin(ang) * d * r, -d / 2, d / 2 + 1), g);
+    c.rotation.set(rand(-0.3, 0.3), rand(0, 3), rand(-0.3, 0.3));
+  }
+  scene.add(g);
+}
+
+function buildBlock(cx, cz, type, ruin = false) {
+  const ruinQ = ruin ? Math.floor(rand(0, 4)) : -1;   // which of the 4 buildings fell down (if any)
+  const build = (i, ...args) => (i === ruinQ ? addRuin : addBuilding)(...args);
   // sidewalks around the block
   const sw = 0x8a8a84;
   box(42, 0.12, 2.5, sw, cx, 0.06, cz + 19.75, scene); box(42, 0.12, 2.5, sw, cx, 0.06, cz - 19.75, scene);
@@ -1892,13 +1956,13 @@ function buildBlock(cx, cz, type) {
       i % 2 === 0 ? Math.floor(rand(8, 14)) : Math.floor(rand(4, 8)), i % 2 === 0 ? 'office' : pick(['concrete', 'beige']), q.rot,
       { broken: Math.random() < 0.35, shop: i % 2 === 1 }));
   } else if (type === 'apartments') {
-    Q.forEach(q => addBuilding(q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(10, 15, 2.5), Math.floor(rand(3, 7)), pick(['brick', 'brick', 'beige', 'concrete']), q.rot,
+    Q.forEach((q, i) => build(i, q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(10, 15, 2.5), Math.floor(rand(3, 7)), pick(['brick', 'brick', 'beige', 'concrete']), q.rot,
       { broken: Math.random() < 0.3, fireEscape: true }));
   } else if (type === 'shops') {
-    Q.forEach(q => addBuilding(q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(8, 12, 2.5), Math.random() < 0.5 ? 1 : Math.floor(rand(2, 4)), pick(['brick', 'beige', 'concrete']), q.rot,
+    Q.forEach((q, i) => build(i, q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(8, 12, 2.5), Math.random() < 0.5 ? 1 : Math.floor(rand(2, 4)), pick(['brick', 'beige', 'concrete']), q.rot,
       { broken: Math.random() < 0.2, shop: true }));
   } else if (type === 'mixed') {
-    Q.forEach((q, i) => addBuilding(q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(10, 14, 2.5), i < 2 ? 1 : Math.floor(rand(3, 6)), pick(['brick', 'beige', 'concrete']), q.rot,
+    Q.forEach((q, i) => build(i, q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(10, 14, 2.5), i < 2 ? 1 : Math.floor(rand(3, 6)), pick(['brick', 'beige', 'concrete']), q.rot,
       { broken: Math.random() < 0.3, shop: i < 2, fireEscape: i >= 2 }));
   } else if (type === 'residential') {
     Q.forEach(q => {
@@ -1958,10 +2022,13 @@ function buildBlock(cx, cz, type) {
   outer.sort(() => Math.random() - 0.5);
   let k = 0;
   const gasAt = Math.floor(rand(0, 12));
+  // two buildings in the city have fallen down (in two different blocks)
+  const canFall = outer.map((t, i) => ['apartments', 'shops', 'mixed'].includes(t) && i !== gasAt ? i : -1).filter(i => i >= 0).sort(() => Math.random() - 0.5);
+  const fallen = new Set(canFall.slice(0, 2));
   for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
     const cx = (ROADS[i] + ROADS[i + 1]) / 2, cz = (ROADS[j] + ROADS[j + 1]) / 2;
     if (Math.abs(cx) === 25 && Math.abs(cz) === 25) buildBlock(cx, cz, 'downtown');
-    else { buildBlock(cx, cz, k === gasAt ? 'gas' : outer[k]); k++; }
+    else { buildBlock(cx, cz, k === gasAt ? 'gas' : outer[k], fallen.has(k)); k++; }
   }
   // crossings: cracked asphalt in the middle (turned a random way so they don't all look the same),
   // white crosswalk stripes, a stop line for each lane coming in, and a traffic light
@@ -2210,7 +2277,6 @@ const LOOK_OPTIONS = {
 };
 // styles you can pick (clicking the arrows goes through these)
 const LOOK_STYLES = {
-  mouth:     ['Smile', 'Big grin', 'Calm', 'Surprised', 'Tongue out'],
   cheeks:    ['None', 'Freckles', 'Rosy', 'War paint'],
   hairStyle: ['Short', 'Long', 'Spiky', 'Ponytail', 'Buzz cut', 'Puffy', 'Bun', 'Mohawk', 'Pigtails', 'Bald'],
   beard:     ['None', 'Moustache', 'Beard', 'Goatee'],
@@ -2226,14 +2292,14 @@ const LOOK_STYLES = {
 };
 // how the character maker is laid out: tabs, and the rows in each tab
 const LOOK_TABS = [
-  ['Body',   [['skin', 'Skin'], ['eyes', 'Eyes'], ['mouth', 'Mouth'], ['cheeks', 'Cheeks']]],
+  ['Body',   [['skin', 'Skin'], ['eyes', 'Eyes'], ['cheeks', 'Cheeks']]],
   ['Hair',   [['hairStyle', 'Style'], ['hair', 'Colour'], ['beard', 'Beard']]],
   ['Head',   [['hat', 'Hat'], ['hatColor', 'Colour'], ['glasses', 'Glasses']]],
   ['Top',    [['top', 'Top'], ['shirt', 'Colour'], ['pattern', 'Pattern'], ['accent', '2nd colour'], ['neck', 'Neck']]],
   ['Legs',   [['bottom', 'Bottom'], ['pants', 'Colour'], ['shoes', 'Shoes'], ['shoeColor', 'Colour']]],
   ['Extras', [['pack', 'Back'], ['bag', 'Colour'], ['gloves', 'Hands'], ['gloveColor', 'Colour']]],
 ];
-const DEFAULT_LOOK = { girl: false, skin: 1, hair: 1, eyes: 0, mouth: 0, cheeks: 0, hairStyle: 0, beard: 0, hat: 0, hatColor: 0, glasses: 0,
+const DEFAULT_LOOK = { girl: false, skin: 1, hair: 1, eyes: 0, cheeks: 0, hairStyle: 0, beard: 0, hat: 0, hatColor: 0, glasses: 0,
   top: 0, shirt: 0, pattern: 0, accent: 9, neck: 0, bottom: 0, pants: 0, shoes: 0, shoeColor: 11, pack: 1, bag: 0, gloves: 0, gloveColor: 11 };
 const GIRL_LOOK = { hairStyle: 1, bottom: 2, hat: 7, hatColor: 8, shoeColor: 5 };   // what changes when you press Girl
 let look = Object.assign({}, DEFAULT_LOOK);
@@ -2449,21 +2515,16 @@ function buildFace(head, L, skin, hair, mat, S) {
   const into = (grp, m) => { face.remove(m); grp.add(m); return m; };
   const lids = [-1, 1].map(s => bit(0.12, 0.12, 0.012, shade(skin, 0.93), s * 0.15, 0.41, Z + 0.011, true));
   const brows = [-1, 1].map(s => bit(0.15, 0.035, 0.02, shade(hair, 0.85), s * 0.15, 0.44, Z + 0.008));
-  // the mouth you picked in the character maker (hidden when you're scared)
+  // the normal mouth: closed and calm (it only does things when you eat or get chased)
   const lip = L.girl ? 0xc0504a : 0x9a4a3a, rest = new THREE.Group(); face.add(rest);
-  const R = (w, h, d, c, x, y, z) => into(rest, bit(w, h, d, c, x, y, z));
-  switch (S('mouth')) {
-    case 'Smile': R(0.16, 0.04, 0.02, lip, 0, 0.16, Z + 0.005); R(0.04, 0.04, 0.02, lip, -0.1, 0.18, Z + 0.005); R(0.04, 0.04, 0.02, lip, 0.1, 0.18, Z + 0.005); break;
-    case 'Big grin': R(0.26, 0.09, 0.02, 0x4a1a1a, 0, 0.16, Z + 0.005); R(0.22, 0.03, 0.02, 0xffffff, 0, 0.185, Z + 0.01); break;
-    case 'Calm': R(0.12, 0.03, 0.02, lip, 0, 0.16, Z + 0.005); break;
-    case 'Surprised': R(0.08, 0.1, 0.02, 0x4a1a1a, 0, 0.15, Z + 0.005); break;
-    case 'Tongue out': R(0.16, 0.04, 0.02, lip, 0, 0.17, Z + 0.005); R(0.08, 0.08, 0.03, 0xe06a7a, 0.03, 0.13, Z + 0.01); break;
-  }
-  // the mouth opening (a dark gap with a bit of teeth on top), it opens a little when breathing
-  const mouth = new THREE.Group(); mouth.position.set(0, 0.165, Z + 0.012); face.add(mouth);
-  const gap = into(mouth, bit(0.11, 0.08, 0.01, 0x3a1414, 0, -0.04, 0, true)); gap.position.set(0, 0, 0);
-  into(mouth, bit(0.09, 0.02, 0.01, 0xf2f2f2, 0, -0.01, 0.002));
-  mouth.scale.y = 0.01;
+  into(rest, bit(0.13, 0.035, 0.02, lip, 0, 0.165, Z + 0.005));
+  // CHEWING: the mouth opens and closes, and your cheeks puff out with food
+  const mouth = new THREE.Group(); mouth.position.set(0, 0.18, Z + 0.012); face.add(mouth);
+  const gap = into(mouth, bit(0.12, 0.08, 0.01, 0x3a1414, 0, -0.04, 0, true)); gap.position.set(0, 0, 0);
+  into(mouth, bit(0.1, 0.02, 0.01, 0xf2f2f2, 0, -0.01, 0.002));
+  into(mouth, bit(0.14, 0.025, 0.012, lip, 0, 0.005, 0.001));                       // top lip
+  mouth.visible = false;
+  const cheeks = [-1, 1].map(s => { const c = bit(0.11, 0.1, 0.04, shade(skin, 1.06), s * 0.19, 0.2, Z + 0.004); c.visible = false; return c; });
   // SCARED: a wobbly frown with the mouth open (panting), eyes wide open, and a drop of sweat
   const scared = new THREE.Group(); face.add(scared);
   const SC = (w, h, d, c, x, y, z) => into(scared, bit(w, h, d, c, x, y, z));
@@ -2481,12 +2542,11 @@ function buildFace(head, L, skin, hair, mat, S) {
   into(sweat, bit(0.025, 0.03, 0.012, 0x9fdcff, 0, 0.04, 0));
   into(sweat, bit(0.02, 0.02, 0.013, 0xe8f8ff, -0.01, 0.005, 0.001));                // shine
   scared.visible = false;
-  const busyMouth = ['Big grin', 'Surprised', 'Tongue out'].includes(S('mouth'));   // those already have an open mouth
-  face.userData = { lids, brows, mouth, rest, scared, pant, wide, sweat, busyMouth, blinkT: rand(1, 4), blink: 0, breathT: rand(2, 6), open: 0, worry: 0, sweatT: 0 };
+  face.userData = { lids, brows, mouth, cheeks, rest, scared, pant, wide, sweat, blinkT: rand(1, 4), blink: 0, worry: 0, sweatT: 0, chewT: 0 };
   head.add(face); head.userData.face = face;
 }
-// moves the face every frame: blinks now and then, mouth opens a bit to breathe, worried when zombies chase you
-function animateFace(head, dt, worried) {
+// moves the face every frame: blinks now and then, chews when you eat, scared when zombies chase you
+function animateFace(head, dt, worried, chewing = false) {
   const face = head.userData.face; if (!face) return;
   const f = face.userData;
   // blinking: every 2-6 seconds, quick close-and-open (sometimes a double blink)
@@ -2495,15 +2555,19 @@ function animateFace(head, dt, worried) {
   f.blink = Math.max(0, f.blink - dt);
   const shut = f.blink > 0 ? Math.sin((f.blink / 0.16) * Math.PI) : 0;
   for (const l of f.lids) { l.scale.y = Math.max(0.01, shut); l.visible = shut > 0.02; }
-  // breathing: the mouth opens a little every few seconds, then closes
-  f.breathT -= dt;
-  if (f.breathT <= 0) f.breathT = rand(3, 7);
-  const breath = f.breathT > 1.4 ? 0 : Math.sin((f.breathT / 1.4) * Math.PI);   // a soft open-close
   f.worry = ease(f.worry, worried ? 1 : 0, 4, dt);
-  const scared = f.worry > 0.35;
-  f.rest.visible = !scared; f.scared.visible = scared;
-  const open = f.busyMouth || scared ? 0 : breath * 0.45;
-  f.mouth.scale.y = Math.max(0.01, open); f.mouth.visible = open > 0.03;
+  const scared = f.worry > 0.35, chew = chewing && !scared;
+  f.scared.visible = scared;
+  // chewing: munch, munch (the mouth opens and closes about 3 times a second, cheeks puff out)
+  if (chew) {
+    f.chewT += dt;
+    const open = Math.abs(Math.sin(f.chewT * 10));
+    f.mouth.scale.y = Math.max(0.05, open);
+    for (const c of f.cheeks) c.scale.set(1 + 0.15 * (1 - open), 1 + 0.1 * (1 - open), 1);
+  } else f.chewT = 0;
+  f.mouth.visible = chew;
+  for (const c of f.cheeks) c.visible = chew;
+  f.rest.visible = !scared && !chew;
   if (scared) {
     // panting fast, with a little shiver
     const now = performance.now() * 0.001;
@@ -3199,12 +3263,13 @@ function placeAnimal(a, minD, maxD) {
   a.root.rotation.y = a.dir = rand(0, 6.28);
 }
 function spawnAnimals() {
-  for (let i = 0; i < 9; i++) animals.push(makeCat());
-  for (let i = 0; i < 14; i++) animals.push(makeMouse());
-  for (let i = 0; i < 16; i++) animals.push(makeCrow());
+  // not too many: animals are a nice surprise when you find one
+  for (let i = 0; i < 3; i++) animals.push(makeCat());
+  for (let i = 0; i < 5; i++) animals.push(makeMouse());
+  for (let i = 0; i < 6; i++) animals.push(makeCrow());
   for (const a of animals) { placeAnimal(a, 5, 90); scene.add(a.root); }
-  // a few crows always circle high up in the sky
-  for (let i = 0; i < 4; i++) {
+  // a couple of crows always circle high up in the sky
+  for (let i = 0; i < 2; i++) {
     const a = makeCrow(); animals.push(a); scene.add(a.root);
     Object.assign(a, { state: 'circle', cx: rand(-40, 40), cz: rand(-40, 40), rad: rand(12, 25), h: rand(22, 34), ang: rand(0, 6.28) });
   }
@@ -4115,7 +4180,7 @@ function animatePlayer(dt, moving, running) {
   // your face: blinks, breathes, and looks worried when an angry zombie is close behind you
   const P = player.position;
   const chased = !dead && zombies.some(z => z.angry && !z.dead && Math.hypot(wrapD(z.root.position.x - P.x), wrapD(z.root.position.z - P.z)) < 20);
-  animateFace(head, dt, chased);
+  animateFace(head, dt, chased, !!eating);
   // --- walking: arms and legs swing; faster and bigger when sprinting, small when sneaking ---
   const walking = moving && onGround && !dead;
   walkAmp = ease(walkAmp, walking ? (running ? 1.05 : sneaking ? 0.45 : 0.75) : 0, 10, dt);
