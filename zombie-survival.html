@@ -29,6 +29,10 @@
   .key { display: inline-block; background: #fff; color: #222; border-radius: 6px; padding: 2px 10px; margin: 0 2px; font-weight: bold; box-shadow: 0 3px 0 #999; }
   #hud { position: fixed; left: 16px; top: 16px; color: #fff; font-size: 20px; font-weight: bold; text-shadow: 2px 2px 2px #000; z-index: 5; }
   #hud span { margin-right: 22px; }
+  #money { color: #9cf07a; }
+  #cart { color: #ffdf5a; }
+  #hint { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); color: #fff; font-size: 19px; font-weight: bold; z-index: 5;
+    text-shadow: 2px 2px 3px #000; background: rgba(0,0,0,0.35); padding: 4px 12px; border-radius: 8px; pointer-events: none; display: none; }
   #msg { position: fixed; left: 50%; top: 100px; transform: translateX(-50%); color: #ffdf5a; font-size: 18px; font-weight: bold;
     text-shadow: 2px 2px 3px #000; z-index: 5; text-align: center; pointer-events: none; }
   #bars { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); z-index: 5; display: flex; gap: 16px; }
@@ -115,6 +119,9 @@
     <p>Stray cats, mice and crows run away from you, so sneak to get close!</p>
     <p class="bOnly" style="color:#7ac8ff">The city before the zombies came! Cars drive around, people walk the streets and nothing is broken yet.
        Watch out when you cross the road: the cars stop for you, but they'll honk! 🚗</p>
+    <p class="bOnly" style="color:#9cf07a">🛒 Shops sell food, medicine and tools. Take things off the shelves with <span class="key">E</span>,
+       then pay at the counter with <span class="key">E</span>. Need money? Find it in the 🧟 Apocalypse! Don't run off without paying… 🚓</p>
+    <p class="zOnly" style="color:#9cf07a">💵 Zombies sometimes drop money (and you can find some lying around). Spend it in 🏙️ Before the Outbreak!</p>
     <p class="zOnly" style="color:#ff9a8a">Your health does NOT come back by itself, and supplies are rare: search shops and houses for food, medicine and weapons!</p>
     <p>Sneak: hold <span class="key">C</span> (zombies notice you less) &nbsp; Eat: hold food and left click</p>
     <p>Look around: move the mouse &nbsp; Attack / eat: <span class="key">Left click</span></p>
@@ -153,8 +160,9 @@
   <p id="goStats"></p>
   <div class="click">CLICK TO TRY AGAIN</div>
 </div>
-<div id="hud"><span id="clock">☀️ 6:00</span><span id="time">⏱ 0:00</span><span id="kills" class="zOnly">🧟 Defeated: 0</span><span id="players" style="display:none"></span></div>
+<div id="hud"><span id="clock">☀️ 6:00</span><span id="time">⏱ 0:00</span><span id="kills" class="zOnly">🧟 Defeated: 0</span><span id="money">💵 $0.00</span><span id="cart" style="display:none"></span><span id="players" style="display:none"></span></div>
 <div id="msg"></div>
+<div id="hint"></div>
 <div id="itemName"></div>
 <div id="hotbar"></div>
 <div id="viewName"></div>
@@ -983,13 +991,13 @@ function bar(parent, color, [ax, ay], [bx, by], z, t = 0.07, d = 0.06) {
   return m;
 }
 // (before the outbreak, cars are clean and whole. moving = a car that drives around: returns it instead of parking it)
-function addCar(x, z, rot, type, moving = false) {
+function addCar(x, z, rot, type, moving = false, color) {
   const T = CAR_TYPES[type || pick(['sedan', 'sedan', 'sedan', 'hatch', 'hatch', 'suv', 'suv', 'pickup', 'van'])];
   const g = new THREE.Group(), car = new THREE.Group(), inner = new THREE.Group();
   g.add(car); car.add(inner);
   const taxi = T === CAR_TYPES.sedan && Math.random() < 0.12;
   // old dusty paint (shiny and new before the outbreak)
-  const paint = new THREE.Color(taxi ? 0xd8a820 : pick(CAR_PAINT)).lerp(new THREE.Color(0x8a7d6a), BEFORE ? rand(0, 0.04) : rand(0.08, 0.22)).getHex();
+  const paint = new THREE.Color(color ?? (taxi ? 0xd8a820 : pick(CAR_PAINT))).lerp(new THREE.Color(0x8a7d6a), BEFORE ? rand(0, 0.04) : rand(0.08, 0.22)).getHex();
   const dark = shade(paint, 0.55), trim = 0x1e1f21, chrome = 0x9a9ea2, rust = pick([0x7a4a2a, 0x6a3a22]);
   const L = T.L, W = T.W, hw = W / 2;
   const add = (geo, col) => { const m = new THREE.Mesh(geo, M(col)); m.castShadow = m.receiveShadow = true; inner.add(m); return m; };
@@ -1742,6 +1750,7 @@ function furnish(g, iw, id, DOOR, kind, placed = [], doorX = 0) {
   return id0;
 }
 let furnishCount = 0;
+const furnSpots = [];   // (before the outbreak) beds, desks, counters and shelf spaces, for the people and the shops
 function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
   const FLOOR_TOP = g.userData.base ? 0.005 : 0.065;   // how high the floor surface is (the ground floor has a thicker floor)
   // is there space here? (inside the walls, not blocking the door, not on top of other furniture)
@@ -1798,9 +1807,14 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
       box(0.06, 1.8, 0.7, 0x4a4a4e, -len / 2, 0.9, 0, s); box(0.06, 1.8, 0.7, 0x4a4a4e, len / 2, 0.9, 0, s);
       box(len, 0.05, 0.7, 0x6a6a70, 0, 1.78, 0, s);
       const n = Math.max(1, Math.round(len / 1.1));
+      const wallBack = Math.abs(z) > id - 0.6;   // a shelf against the back wall: only the front side has things on it
       for (const y of [0.45, 0.95, 1.45]) {
         box(len, 0.05, 0.7, 0x6a6a70, 0, y, 0, s);
         for (let i = 0; i < n; i++) for (const side of [-1, 1]) {
+          if (BEFORE) {   // real things to buy go here (they're made later, see "the shops")
+            if (!(wallBack && side < 0)) furnSpots.push({ t: 'slot', obj: s, x: -len / 2 + (i + 0.5) * len / n, y: y + 0.025, z: side * 0.19, w: len / n - 0.1, side });
+            continue;
+          }
           if (Math.random() < 0.3 && !BEFORE) continue;            // empty: someone took it!
           const ph = rand(0.18, 0.36);
           box(len / n - 0.1, ph, 0.26, pick(pal), -len / 2 + (i + 0.5) * len / n, y + ph / 2 + 0.02, side * 0.19, s);
@@ -1809,6 +1823,7 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
     },
     counter(x, z, r, len, col = 0x7a5a3a, reg = true) {
       const s = piece(x, z, r, len / 2, 0.4, 1.05); if (!s) return null;
+      if (BEFORE) furnSpots.push({ t: 'counter', obj: s, len });
       box(len, 1.0, 0.8, col, 0, 0.5, 0, s); box(len + 0.1, 0.06, 0.9, 0xb0a890, 0, 1.03, 0, s);
       if (reg) { box(0.45, 0.22, 0.4, 0x2a2a2a, len / 2 - 0.45, 1.17, 0, s); box(0.38, 0.25, 0.04, 0x3a5a6a, len / 2 - 0.45, 1.38, -0.14, s); }
       return s;
@@ -1823,9 +1838,11 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
     },
     bed(x, z, r) {
       const s = piece(x, z, r, 0.75, 1.15, 0.6); if (!s) return;
+      if (BEFORE) furnSpots.push({ t: 'bed', obj: s });
       box(1.5, 0.35, 2.3, 0x5a3a22, 0, 0.18, 0, s); box(1.5, 1.0, 0.1, 0x4a2e1a, 0, 0.5, -1.15, s);
       box(1.4, 0.2, 2.2, 0xe8e4d8, 0, 0.45, 0, s); box(0.9, 0.14, 0.4, 0xf4f4f0, 0, 0.62, -0.8, s);
       box(1.46, 0.1, 1.4, pick([0x3a5a9a, 0x9a3a3a, 0x5a8a5a, 0xa08a5a]), 0, 0.58, 0.4, s);
+      return s;
     },
     tv(x, z, r) {
       const s = piece(x, z, r, 0.8, 0.25, 0.5); if (!s) return;
@@ -1858,10 +1875,12 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
       const s = piece(x, z, r, 0.85, 1.15, 0.78, 0.8, 0.4); if (!s) return;
       box(1.6, 0.06, 0.8, 0x8a7a64, 0, 0.75, 0, s); box(0.06, 0.72, 0.75, 0x5a5a5a, -0.75, 0.36, 0, s); box(0.06, 0.72, 0.75, 0x5a5a5a, 0.75, 0.36, 0, s);
       box(0.4, 0.6, 0.7, 0x6a6a6a, 0.5, 0.3, 0, s);                         // drawers
-      if (Math.random() < 0.8) { box(0.62, 0.4, 0.05, 0x1a1a1a, 0, 1.08, -0.2, s); box(0.08, 0.2, 0.08, 0x2a2a2a, 0, 0.86, -0.2, s); box(0.5, 0.03, 0.18, 0x2a2a2a, 0, 0.79, 0.12, s); }
+      const hasPC = Math.random() < 0.8;
+      if (hasPC) { box(0.62, 0.4, 0.05, 0x1a1a1a, 0, 1.08, -0.2, s); box(0.08, 0.2, 0.08, 0x2a2a2a, 0, 0.86, -0.2, s); box(0.5, 0.03, 0.18, 0x2a2a2a, 0, 0.79, 0.12, s); }
       if (Math.random() < 0.5) for (let i = 0; i < 3; i++) box(0.3, 0.01, 0.4, 0xf0f0e8, rand(-0.6, 0.3), 0.79 + i * 0.01, rand(-0.2, 0.2), s).rotation.y = rand(0, 3); // papers
       // office chair
       const c = new THREE.Group(); c.position.set(rand(-0.2, 0.2), 0, 0.75); c.rotation.y = Math.PI + rand(-0.6, 0.6); s.add(c);
+      if (BEFORE) furnSpots.push({ t: 'desk', obj: s, chair: c, pc: hasPC });
       if (!BEFORE && Math.random() < 0.2) { c.rotation.z = Math.PI / 2; c.position.y = 0.3; }
       box(0.55, 0.1, 0.55, 0x2a2a2e, 0, 0.5, 0, c); box(0.5, 0.6, 0.08, 0x2a2a2e, 0, 0.85, 0.26, c);
       box(0.06, 0.45, 0.06, 0x7a7a7a, 0, 0.25, 0, c); box(0.6, 0.05, 0.08, 0x3a3a3a, 0, 0.04, 0, c); box(0.08, 0.05, 0.6, 0x3a3a3a, 0, 0.04, 0, c);
@@ -1928,7 +1947,10 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
   } else if (['BAKERY', 'DINER', 'PIZZA', 'CAFE'].includes(kind)) {
     // ---- a restaurant: a counter at the back and tables with chairs ----
     const len = Math.min(2 * iw - 2.4, 6), s = F.counter(0, -id + 0.9, 0, len, pick([0x8a5a3a, 0xc0b8a8, 0x9a3a2a]));
-    if (s) for (let i = 0; i < 5; i++) {   // things on the counter
+    if (s && BEFORE) {   // before the outbreak: things for sale on the counter
+      const n = Math.max(2, Math.floor((len - 1.2) / 0.9));
+      for (let i = 0; i < n; i++) furnSpots.push({ t: 'slot', obj: s, x: -len / 2 + 0.3 + (i + 0.5) * (len - 1.2) / n, y: 1.06, z: 0.1, w: (len - 1.2) / n - 0.1, side: 1 });
+    } else if (s) for (let i = 0; i < 5; i++) {   // things on the counter
       const x = rand(-len / 2 + 0.3, len / 2 - 1);
       if (kind === 'BAKERY') box(0.3, 0.15, 0.3, pick([0xc08a4a, 0xe0b070, 0x8a5a2a]), x, 1.13, 0, s);
       if (kind === 'PIZZA') box(0.45, 0.06 * (1 + i % 3), 0.45, 0xe8e0c8, x, 1.08 + 0.03 * (1 + i % 3), 0, s);
@@ -1975,7 +1997,10 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
     box(2.4, 0.02, 1.6, pick([0x8a3a3a, 0x3a5a7a, 0x9a8a5a]), lx, FLOOR_TOP + 0.01, -id + 2.0, g);   // rug
     { const t = piece(lx, -id + 2.0, 0, 0.5, 0.3, 0.45); if (t) { box(1.0, 0.06, 0.6, 0x5a3a22, 0, 0.42, 0, t); box(0.9, 0.4, 0.5, 0x4a2e1a, 0, 0.2, 0, t); } }
     F.sofa(lx, -id + 3.5, Math.PI);
-    F.bed(-iw + 0.8, id - 1.6, Math.PI / 2);
+    // (before the outbreak people sleep here, so if the bed didn't fit by the door, find another place for it)
+    if (!F.bed(-iw + 0.8, id - 1.6, Math.PI / 2) && BEFORE)
+      [[-iw + 0.8, id - 3.4, Math.PI / 2], [-iw + 0.8, 0.6, Math.PI / 2], [iw - 2.9, id - 1.7, -Math.PI / 2], [0.4, id - 1.3, Math.PI], [-0.6, 0.2, 0]]
+        .some(([x, z, r]) => F.bed(x, z, r));
     F.bookcase(0.6, -id + 0.2, 0);
     F.table(iw - 2.9, 0.3, Math.PI / 2, pick([0x6b4a2b, 0x8a6a4a]));
     { const l = piece(-iw + 0.3, -id + 0.3, 0, 0.2, 0.2); if (l) { box(0.05, 1.6, 0.05, 0x3a3a3a, 0, 0.8, 0, l); const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.25, 0.3, 8, 1, true), M(0xe8d8b0)); sh.position.y = 1.65; l.add(sh); } }
@@ -2723,9 +2748,18 @@ function buildFace(head, L, skin, hair, mat, S) {
   head.add(face); head.userData.face = face;
 }
 // moves the face every frame: blinks now and then, chews when you eat, scared when zombies chase you
-function animateFace(head, dt, worried, chewing = false) {
+function animateFace(head, dt, worried, chewing = false, opt = null) {
   const face = head.userData.face; if (!face) return;
   const f = face.userData;
+  if (opt && opt.asleep) {   // sleeping: eyes shut, mouth slowly opening and closing (snoring)
+    for (const l of f.lids) { l.scale.y = 1; l.visible = true; }
+    f.scared.visible = false; f.rest.visible = false; f.mouth.visible = true;
+    for (const c of f.cheeks) c.visible = false;
+    f.mouth.scale.y = 0.15 + 0.6 * Math.max(0, Math.sin(performance.now() * 0.0016));
+    f.brows[0].rotation.z = f.brows[1].rotation.z = 0; f.worry = 0;
+    return;
+  }
+  f.angry = ease(f.angry || 0, opt && opt.angry ? 1 : 0, 6, dt);
   // blinking: every 2-6 seconds, quick close-and-open (sometimes a double blink)
   f.blinkT -= dt;
   if (f.blinkT <= 0) { f.blink = 0.16; f.blinkT = Math.random() < 0.15 ? 0.3 : rand(2, 6) * (worried ? 0.6 : 1); }
@@ -2738,12 +2772,12 @@ function animateFace(head, dt, worried, chewing = false) {
   // chewing: munch, munch (the mouth opens and closes about 3 times a second, cheeks puff out)
   if (chew) {
     f.chewT += dt;
-    const open = Math.abs(Math.sin(f.chewT * 10));
+    const open = opt && opt.talk ? Math.abs(Math.sin(f.chewT * 13) * Math.sin(f.chewT * 4.1 + 1)) : Math.abs(Math.sin(f.chewT * 10));
     f.mouth.scale.y = Math.max(0.05, open);
     for (const c of f.cheeks) c.scale.set(1 + 0.15 * (1 - open), 1 + 0.1 * (1 - open), 1);
   } else f.chewT = 0;
   f.mouth.visible = chew;
-  for (const c of f.cheeks) c.visible = chew;
+  for (const c of f.cheeks) c.visible = chew && !(opt && opt.talk);
   f.rest.visible = !scared && !chew;
   if (scared) {
     // panting fast, with a little shiver
@@ -2759,8 +2793,8 @@ function animateFace(head, dt, worried, chewing = false) {
   }
   // eyebrows: inner ends go up a lot and the brows lift when worried
   const [bL, bR] = f.brows;
-  bL.rotation.z = f.worry * 0.5; bR.rotation.z = -f.worry * 0.5;
-  bL.position.y = bR.position.y = 0.44 - f.worry * 0.005;
+  bL.rotation.z = f.worry * 0.5 - f.angry * 0.45; bR.rotation.z = -bL.rotation.z;   // worried: inner ends up. Angry: inner ends down
+  bL.position.y = bR.position.y = 0.44 - f.worry * 0.005 - f.angry * 0.02;
 }
 function applyLook() {
   dressUp({ upper, head, armL, armR, legL, legR }, look, playerMat);
@@ -3131,7 +3165,7 @@ const Sound = (() => {
   function click() { const v = me(0.18); if (!v) return; blip(v, 'square', 1800, v.t, 0.025, 0.25); v.done(0.1); }
   function nope() { const v = me(0.3); if (!v) return; blip(v, 'triangle', 330, v.t, 0.12, 0.5); blip(v, 'triangle', 247, v.t + 0.13, 0.18, 0.5); v.done(0.5); }
 
-  // ---------- CARS (before the outbreak): honking, and the hum of the engine ----------
+  // ---------- CARS (before the outbreak): engines that hum all the time, honking, the police siren ----------
   function honk(p, twice = false) {   // "MEEP!" two notes at once, like a real car horn
     const v = voice(p.x, p.y + 1, p.z, 70, 0.5); if (!v) return;
     const lp = filter('lowpass', 1800, 0.7), eg = gain(0); lp.connect(eg).connect(v.in);
@@ -3140,13 +3174,105 @@ const Sound = (() => {
     for (const [a, b] of twice ? [[0, 0.16], [0.24, 0.55]] : [[0, 0.38]]) { eg.gain.linearRampToValueAtTime(0.5, v.t + a + 0.015); eg.gain.setValueAtTime(0.5, v.t + b - 0.02); eg.gain.linearRampToValueAtTime(0.0001, v.t + b); }
     v.done(0.7);
   }
-  function engine(p, speed) {   // called twice a second for the closest cars: the pieces overlap into a smooth hum
-    const v = voice(p.x, p.y + 0.5, p.z, 32, 0.12 + speed * 0.012); if (!v) return;
-    const f = 38 + speed * 5, o = osc('sawtooth', f, v.t, 0.7), lp = filter('lowpass', 220 + speed * 25, 0.8), eg = gain(0);
-    env(eg.gain, v.t, 0.15, 0.3, 0.25, 0.9);
-    o.connect(lp).connect(eg).connect(v.in);
-    if (speed > 2) burst(v, v.t, 0.6, 'lowpass', 450, 0.6, 0.25);   // the tyres rolling on the road
+  // A real engine isn't one beep after another: it's a deep rumble that never stops, going up as the car speeds up
+  // and dropping when it changes gear, with a "putt-putt" from the cylinders and the hiss of the tyres on the road.
+  // The 3 closest cars each get their own engine sound that keeps running.
+  const engines = [];
+  function makeEngine() {
+    const e = {};
+    e.o1 = ctx.createOscillator(); e.o1.type = 'sawtooth';
+    e.o2 = ctx.createOscillator(); e.o2.type = 'square';
+    const rough = ctx.createWaveShaper(); rough.curve = growlCurve;
+    e.lp = filter('lowpass', 300, 1.4);
+    const sub = gain(0.6); e.o1.connect(rough); e.o2.connect(sub).connect(rough);
+    e.putt = gain(0.75); e.lfo = ctx.createOscillator(); e.lfo.type = 'sine';
+    const depth = gain(0.25); e.lfo.connect(depth).connect(e.putt.gain);        // the cylinders firing: putt-putt-putt
+    rough.connect(e.lp).connect(e.putt);
+    const tyre = ctx.createBufferSource(); tyre.buffer = noiseBuf; tyre.loop = true;
+    const tb = filter('bandpass', 650, 0.6); e.tyre = gain(0); tyre.connect(tb).connect(e.tyre);
+    e.out = gain(0); e.putt.connect(e.out); e.tyre.connect(e.out);
+    e.air = filter('lowpass', 8000, 0.5); e.out.connect(e.air);
+    if (ctx.createStereoPanner) { e.pan = ctx.createStereoPanner(); e.air.connect(e.pan).connect(master); } else e.air.connect(master);
+    e.o1.start(); e.o2.start(); e.lfo.start(); tyre.start(Math.random());
+    return e;
+  }
+  function cars(list) {   // list: the closest cars {x, y, z, speed, acc}
+    if (!ctx) return;
+    while (engines.length < 3) engines.push(makeEngine());
+    const now = ctx.currentTime;
+    engines.forEach((e, i) => {
+      const c = list[i], s = c && playing && !muted ? place(c.x, c.y + 0.5, c.z, 50) : null;
+      if (!s) { e.out.gain.setTargetAtTime(0, now, 0.15); return; }
+      // 3 gears: the engine sound goes up, then drops when it changes gear
+      const v = c.speed, gear = v < 3.5 ? 0 : v < 7.5 ? 1 : 2, lo = [0, 3.5, 7.5][gear], hi = [3.5, 7.5, 13][gear];
+      const rpm = clamp((v - lo) / (hi - lo), 0, 1), push = c.acc > 0.5 ? 1 : 0;
+      const f = 26 + rpm * 28 + gear * 4 + push * 5;
+      e.o1.frequency.setTargetAtTime(f, now, 0.08); e.o2.frequency.setTargetAtTime(f / 2, now, 0.08);
+      e.lfo.frequency.setTargetAtTime(f / 2, now, 0.08);
+      e.lp.frequency.setTargetAtTime(150 + rpm * 250 + push * 150, now, 0.1);           // louder and brighter when it speeds up
+      e.tyre.gain.setTargetAtTime(clamp(v / 11, 0, 1) * 0.3, now, 0.2);
+      e.air.frequency.setTargetAtTime(clamp(9000 / (1 + s.dist * 0.25), 400, 9000), now, 0.2);
+      e.out.gain.setTargetAtTime(s.vol * (0.45 + push * 0.15), now, 0.1);
+      if (e.pan) e.pan.pan.setTargetAtTime(s.pan, now, 0.1);
+    });
+  }
+  // the police siren: a wail that slides up and down (it keeps going while the police car's lights are on)
+  let sirenV = null;
+  function siren(c) {
+    if (!ctx) return;
+    if (!sirenV) {
+      sirenV = { o: ctx.createOscillator(), lp: filter('lowpass', 2600, 0.7), g: gain(0) };
+      sirenV.o.type = 'square'; sirenV.o.connect(sirenV.lp).connect(sirenV.g);
+      if (ctx.createStereoPanner) { sirenV.pan = ctx.createStereoPanner(); sirenV.g.connect(sirenV.pan).connect(master); } else sirenV.g.connect(master);
+      sirenV.o.start();
+    }
+    const now = ctx.currentTime, s = c && playing && !muted ? place(c.x, c.y + 1.5, c.z, 200) : null;
+    if (!s) { sirenV.g.gain.setTargetAtTime(0, now, 0.1); return; }
+    const k = 0.5 - 0.5 * Math.cos(now * Math.PI * 2 * 0.28);   // wail: slow up... and down
+    sirenV.o.frequency.setTargetAtTime(650 + 700 * k, now, 0.03);
+    sirenV.g.gain.setTargetAtTime(0.05 + s.vol * 0.35, now, 0.1);
+    if (sirenV.pan) sirenV.pan.pan.setTargetAtTime(s.pan, now, 0.1);
+  }
+  // the shop's burglar alarm: a loud bell (one ring, called once a second)
+  function alarm(p) {
+    const v = voice(p.x, p.y + 2.5, p.z, 90, 0.5); if (!v) return;
+    const o = osc('square', 1900, v.t, 0.85), am = gain(0), lfo = osc('square', 22, v.t, 0.85), lg = gain(0.5), eg = gain(0);
+    lfo.connect(lg).connect(am.gain); env(eg.gain, v.t, 0.01, 0.75, 0.08, 0.5);
+    o.connect(filter('lowpass', 3500)).connect(am).connect(eg).connect(v.in);
+    v.done(0.95);
+  }
+  // paying at the counter: "ka-CHING!"
+  function register() {
+    const v = me(0.45); if (!v) return;
+    burst(v, v.t, 0.06, 'bandpass', 1200, 1.5, 0.9);                     // the drawer: ka-
+    [2093, 2637, 3136].forEach(f => blip(v, 'sine', f, v.t + 0.1, 0.6, 0.35)); // -CHING!
     v.done(0.8);
+  }
+
+  // ---------- PEOPLE (before the outbreak): talking (a little babble, like in cartoons) and snoring ----------
+  function talk(p, pitch = 1, loud = false) {
+    const v = voice(p.x, p.y + 1.5, p.z, loud ? 40 : 18, loud ? 0.6 : 0.32); if (!v) return;
+    let t = v.t;
+    const n = loud ? 3 : 3 + Math.floor(Math.random() * 5);
+    for (let i = 0; i < n; i++) {
+      const d = loud ? rand(0.14, 0.22) : rand(0.06, 0.13), f0 = rand(160, 250) * pitch * (loud ? 1.35 : 1);
+      const o = osc('sawtooth', f0, t, d), F1 = filter('bandpass', rand(450, 900), 4), F2 = filter('bandpass', rand(1100, 2200), 6), mix = gain(1), eg = gain(0);
+      o.frequency.linearRampToValueAtTime(f0 * rand(0.85, 1.15), t + d);
+      o.connect(F1).connect(mix); o.connect(F2).connect(mix);
+      env(eg.gain, t, 0.015, d - 0.04, 0.03, 2.4);
+      mix.connect(eg).connect(v.in);
+      t += d + rand(0.02, 0.07);
+    }
+    v.done(t - v.t + 0.1);
+  }
+  function snore(p) {   // "hhhhrrrrk... pshhh"
+    const v = voice(p.x, p.y + 0.8, p.z, 9, 0.4); if (!v) return;
+    const n = noise(v.t, 1.4), lp = filter('lowpass', 380, 2), rattle = gain(0.6), lfo = osc('square', rand(28, 38), v.t, 0.9), lg = gain(0.5), eg = gain(0);
+    lfo.connect(lg).connect(rattle.gain);
+    eg.gain.setValueAtTime(0.0001, v.t); eg.gain.linearRampToValueAtTime(1.2, v.t + 0.7); eg.gain.linearRampToValueAtTime(0.0001, v.t + 0.95);
+    eg.gain.linearRampToValueAtTime(0.25, v.t + 1.1); eg.gain.linearRampToValueAtTime(0.0001, v.t + 1.4);   // breathing out
+    n.connect(lp).connect(rattle).connect(eg).connect(v.in);
+    v.done(1.5);
   }
 
   // ---------- NATURE: wind all the time, birds in the day, crickets and an owl at night ----------
@@ -3219,7 +3345,7 @@ const Sound = (() => {
   }
   let volume = +(localStorage.getItem('zs-vol') ?? 0.7);
   function setVolume(v) { volume = v; localStorage.setItem('zs-vol', v); }
-  return { start, update, zombie, rasp, zstep, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, honk, engine, toggleMute, setVolume, getVolume: () => volume };
+  return { start, update, zombie, rasp, zstep, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, honk, cars, siren, alarm, register, talk, snore, toggleMute, setVolume, getVolume: () => volume };
 })();
 
 // =====================================================================
@@ -3897,6 +4023,7 @@ function pollPad(dt) {
     // --- buttons ---
     if (pressed(BTN.R2)) useItem();
     if (pressed(BTN.square)) dropItem();
+    if (pressed(BTN.L2) && BEFORE) interact();
     if (pressed(BTN.triangle)) setView((view + 1) % 3);
     if (pressed(BTN.R1) || pressed(BTN.right)) selectSlot(selected + 1);
     if (pressed(BTN.L1) || pressed(BTN.left)) selectSlot(selected - 1);
@@ -3957,7 +4084,27 @@ const ITEMS = {
   juice:     { name: 'Juice Box',       icon: '🧃', heal: 10 },
   pills:     { name: 'Painkillers',     icon: '💊', heal: 35 },
   medkit:    { name: 'First Aid Kit',   icon: '🧰', heal: 80 },
+  // money you find in the apocalypse: it goes in your wallet, not your hotbar
+  cash:      { name: 'Money',           icon: '💵', money: true },
 };
+// what things cost in the shops (in cents: 150 = $1.50)
+const PRICES = { apple: 50, banana: 40, carrot: 30, cheese: 150, beans: 120, chocolate: 100, cookie: 50, juice: 80, bread: 200,
+  bandage: 150, pills: 300, medkit: 800, bat: 600, pipe: 400, knife: 500, pan: 600, hammer: 700, axe: 1200, sword: 2000 };
+const money$ = c => '$' + (c / 100).toFixed(2);
+// your money is kept on this computer, so you can find it in one mode and spend it in the other
+let money = Math.max(0, Math.floor(+localStorage.getItem('zs-money') || 0));
+function addMoney(c) {
+  money = Math.max(0, money + c);
+  localStorage.setItem('zs-money', String(money));
+  document.getElementById('money').textContent = '💵 ' + money$(money);
+}
+addMoney(0);
+// how much money you find: usually just some coins, only 1 time in 5 is it more than a dollar
+function cashAmount() {
+  if (Math.random() < 0.2) return Math.random() < 0.15 ? 1000 + Math.floor(Math.random() * 11) * 100 : 100 + Math.floor(Math.random() * 19) * 25;
+  return 5 + Math.floor(Math.random() * 19) * 5;
+}
+let lastCash = 0;
 // what you can find where: [item, how likely]. Bigger number = more common.
 const LOOT_TABLES = {
   food:    [['apple', 3], ['banana', 3], ['bread', 2], ['beans', 2], ['cheese', 2], ['carrot', 2], ['chocolate', 2], ['juice', 2]],
@@ -3966,10 +4113,10 @@ const LOOT_TABLES = {
   tools:   [['pipe', 3], ['hammer', 3], ['knife', 1], ['axe', 1]],
   sports:  [['bat', 3], ['juice', 2], ['chocolate', 1], ['bandage', 1]],
   junk:    [['chocolate', 2], ['juice', 2], ['cookie', 2], ['bandage', 1]],
-  office:  [['chocolate', 2], ['juice', 2], ['cookie', 1], ['bandage', 2], ['pills', 1]],
-  home:    [['apple', 2], ['bread', 1], ['beans', 2], ['cookie', 1], ['bandage', 2], ['pills', 1], ['knife', 1], ['pan', 1]],
+  office:  [['chocolate', 2], ['juice', 2], ['cookie', 1], ['bandage', 2], ['pills', 1], ['cash', 2]],
+  home:    [['apple', 2], ['bread', 1], ['beans', 2], ['cookie', 1], ['bandage', 2], ['pills', 1], ['knife', 1], ['pan', 1], ['cash', 2]],
   farm:    [['beans', 2], ['carrot', 2], ['apple', 1], ['bandage', 2], ['bat', 1], ['hammer', 1], ['axe', 1], ['medkit', 0.5], ['sword', 0.3]],
-  outside: [['apple', 2], ['banana', 1], ['carrot', 1], ['chocolate', 1], ['juice', 1], ['pipe', 0.4], ['bat', 0.3]],
+  outside: [['apple', 2], ['banana', 1], ['carrot', 1], ['chocolate', 1], ['juice', 1], ['pipe', 0.4], ['bat', 0.3], ['cash', 2]],
   zombie:  [['chocolate', 2], ['apple', 2], ['juice', 1], ['bandage', 1], ['pills', 0.6], ['knife', 0.3]],
 };
 function rollLoot(table) {
@@ -4005,6 +4152,7 @@ function selectSlot(i) {
 }
 // put an item in your hotbar (food stacks up, weapons need their own slot)
 function addItem(type) {
+  if (ITEMS[type].money) { lastCash = cashAmount(); addMoney(lastCash); return true; }   // money goes in your wallet
   const stacks = !ITEMS[type].weapon;
   let slot = stacks ? slots.findIndex(s => s && s.type === type) : -1;
   if (slot === -1) slot = slots.findIndex(s => !s);
@@ -4017,6 +4165,7 @@ addEventListener('keydown', e => {
   if (!playing || dead) return;
   if (/^Digit[1-9]$/.test(e.code)) selectSlot(Number(e.code[5]) - 1);
   if (e.code === 'KeyQ' && !e.repeat) dropItem();
+  if (e.code === 'KeyE' && !e.repeat && BEFORE) interact();
 });
 addEventListener('wheel', e => { if (playing && e.deltaY) selectSlot(selected + Math.sign(e.deltaY)); });
 
@@ -4046,6 +4195,8 @@ function makeItemModel(type) {
   if (type === 'cookie') { part(new THREE.CylinderGeometry(0.1, 0.1, 0.03, 12), 0xc8945a, 0, 0.015, 0); for (const [x, z] of [[0.03, 0.02], [-0.04, 0.01], [0, -0.05], [0.05, -0.03]]) B(0.025, 0.02, 0.025, 0x3a2010, x, 0.03, z); }
   if (type === 'juice') { B(0.1, 0.16, 0.07, 0xf0a030, 0, 0.08, 0); B(0.1, 0.05, 0.072, 0x3aa040, 0, 0.11, 0); B(0.012, 0.08, 0.012, 0xffffff, 0.03, 0.19, 0); }
   if (type === 'pills') { part(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 10), 0xe08a30, 0, 0.06, 0); part(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 10), 0xf4f4f4, 0, 0.14, 0); B(0.06, 0.05, 0.01, 0xf4f4f4, 0, 0.06, 0.05); }
+  if (type === 'cash') { B(0.26, 0.02, 0.13, 0x5a9a4a, 0, 0.01, 0); B(0.26, 0.02, 0.13, 0x6aaa5a, 0.02, 0.03, 0.01); B(0.06, 0.045, 0.135, 0xe8e0b0, 0.02, 0.025, 0.01);
+    for (const [x, z] of [[-0.16, 0.08], [-0.12, -0.08]]) { const c = part(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 10), 0xd8b040, x, 0.006, z); } }
   if (type === 'medkit') { B(0.36, 0.22, 0.14, 0xc42a2a, 0, 0.11, 0); B(0.14, 0.04, 0.02, 0xf5f5f5, 0, 0.12, 0.071); B(0.04, 0.14, 0.02, 0xf5f5f5, 0, 0.12, 0.071); B(0.14, 0.03, 0.03, 0x222222, 0, 0.24, 0); }
   return g;
 }
@@ -4152,6 +4303,7 @@ function damageZombie(z, damage, nx, nz, by) {
     if (by === 'me') { defeated++; document.getElementById('kills').textContent = '🧟 Defeated: ' + defeated; }
     else net.send({ t: 'kill', to: by });   // that player gets the point
     if (Math.random() < 0.12) spawnPickup(rollLoot('zombie'), z.root.position.x, z.root.position.z); // zombies once in a while drop something
+    else if (Math.random() < 0.45) spawnPickup('cash', z.root.position.x, z.root.position.z);       // ...or a bit of money
   }
 }
 
@@ -4177,8 +4329,9 @@ function spawnPickup(type, x, z, groundY, id, by) {
 }
 function removePickup(i) { scene.remove(pickups[i].g); pickups.splice(i, 1); }
 // is there room in your hotbar for one of these?
-const canAdd = type => (!ITEMS[type].weapon && slots.some(s => s && s.type === type)) || slots.some(s => !s);
+const canAdd = type => ITEMS[type].money || (!ITEMS[type].weapon && slots.some(s => s && s.type === type)) || slots.some(s => !s);
 function gotItem(type) {
+  if (ITEMS[type].money) { showMsg(`💵 Found ${money$(lastCash)}!${lastCash >= 100 ? ' Nice!' : ''}`, 1800); Sound.pickup(type); return; }
   showMsg(`Picked up ${ITEMS[type].icon} ${ITEMS[type].name}`, 1800);
   Sound.pickup(type);
 }
@@ -4186,6 +4339,11 @@ function gotItem(type) {
 function dropItem() {
   const s = slots[selected];
   if (!s) { showMsg('Nothing to drop', 900); return; }
+  if (BEFORE && putBack(s.type)) {
+    s.count--; if (s.count <= 0) slots[selected] = null;
+    renderHotbar(); updateHeld(); Sound.drop();
+    return;
+  }
   const fx = view === 0 ? -Math.sin(camYaw) : Math.sin(player.rotation.y);
   const fz = view === 0 ? -Math.cos(camYaw) : Math.cos(player.rotation.y);
   const p = new THREE.Vector3(player.position.x + fx * 1.8, 0, player.position.z + fz * 1.8);
@@ -4249,7 +4407,7 @@ function updatePickups(dt) {
     } else p.fullBeep = false;
   }
   // once in a while something new turns up (not very often!) (the host decides, when playing together)
-  if (MP.on && !net.isHost) return;
+  if ((MP.on && !net.isHost) || BEFORE) return;
   lootTimer += dt;
   if (lootTimer > 75 && pickups.length < 40) {
     lootTimer = 0;
@@ -4306,7 +4464,8 @@ function restart(first = false) {
   slots[0] = { type: 'bat', count: 1 };
   slots[1] = { type: 'apple', count: 2 };
   selected = 0; renderHotbar(); updateHeld();
-  if (fresh) { spawnStartingLoot(); lootTimer = 0; }
+  if (fresh && !BEFORE) { spawnStartingLoot(); lootTimer = 0; }
+  if (BEFORE) { slots = new Array(9).fill(null); renderHotbar(); updateHeld(); beforeRestart(); }   // (before the outbreak you buy what you need)
 }
 
 // =====================================================================
@@ -4994,14 +5153,16 @@ function onNet(m) {
 }
 
 // =====================================================================
-//  BEFORE THE OUTBREAK: cars driving around the city, and people walking on the sidewalks
+//  BEFORE THE OUTBREAK: cars driving around, people living their lives, shops and the police
 // =====================================================================
 // (only in Before mode: in the apocalypse these lists stay empty)
 const traffic = [], people = [];
 const LANE = 1.25;   // cars drive this far to the RIGHT of the yellow line in the middle of the road
+const clockH = () => ((6 * 60 + dayTime / DAY_LEN * 1440) % 1440) / 60;   // the time of day in hours (7.5 = half past 7)
+const dist2 = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
-// --- the roads are a grid of crossings (5 x 5). A car drives from one crossing to the next,
-//     then turns (or goes straight) onto the next road. ---
+// ---------- ROADS: the roads are a grid of crossings (5 x 5) ----------
+// A car drives from one crossing to the next, then turns (or goes straight) onto the next road.
 const roadNode = (i, j) => ({ i, j, x: ROADS[i], z: ROADS[j] });
 function nextRoads(A, B) {   // where can you drive from crossing B (without going back to A)?
   const out = [];
@@ -5035,7 +5196,7 @@ function bezier(seg, t) {
            hx: 2 * (1 - t) * (seg.c.x - seg.p0.x) + 2 * t * (seg.p1.x - seg.c.x), hz: 2 * (1 - t) * (seg.c.z - seg.p0.z) + 2 * t * (seg.p1.z - seg.c.z) };
 }
 // where a car is (and which way it points), from how far along its road or curve it is
-function placeCar(c) {
+function placeCar(c, dt) {
   const g = c.seg;
   if (g.turn) {
     const q = bezier(g, clamp(c.s / g.len, 0, 1)), hl = Math.hypot(q.hx, q.hz) || 1;
@@ -5044,6 +5205,9 @@ function placeCar(c) {
     const t = clamp(c.s / g.len, 0, 1);
     c.x = g.p0.x + (g.p1.x - g.p0.x) * t; c.z = g.p0.z + (g.p1.z - g.p0.z) * t; c.hx = g.dx; c.hz = g.dz;
   }
+  // pulled over to the side of the road (to let the police past, or parked)
+  c.pullNow = ease(c.pullNow || 0, g.turn ? 0 : c.pull || 0, 2.5, dt || 1);
+  c.x -= c.hz * c.pullNow; c.z += c.hx * c.pullNow;
   c.y = heightAt(c.x, c.z);
   c.mesh.position.set(c.x, c.y, c.z);
   c.mesh.rotation.y = Math.atan2(-c.hz, c.hx);   // (car models point along +x)
@@ -5052,12 +5216,18 @@ function placeCar(c) {
 const crossingUsedBy = new Map();
 function driveOn(c) {   // reached the end of a road or curve: what's next?
   if (c.seg.turn) { if (crossingUsedBy.get(c.seg.node) === c) crossingUsedBy.delete(c.seg.node); c.seg = c.next; c.next = null; return; }
-  const B = c.seg.B, C = pick(nextRoads(c.seg.A, B)), r2 = roadSeg(B, C);
+  const B = c.seg.B, options = nextRoads(c.seg.A, B);
+  let C = pick(options);
+  if (c.chasing) {   // the police drive towards you
+    const P = player.position;
+    C = options.reduce((a, b) => Math.hypot(b.x - P.x, b.z - P.z) < Math.hypot(a.x - P.x, a.z - P.z) ? b : a);
+  }
+  const r2 = roadSeg(B, C);
   c.seg = turnSeg(c.seg, r2); c.next = r2;
   crossingUsedBy.set(c.seg.node, c);
 }
 
-// --- people: a simple face (no moving parts, so each person is only a few pieces to draw) ---
+// ---------- PEOPLE: what they look like ----------
 const peopleMat = new THREE.MeshLambertMaterial({ vertexColors: true });
 function randomPersonLook() {
   const L = Object.assign({}, DEFAULT_LOOK);
@@ -5069,45 +5239,241 @@ function randomPersonLook() {
   if (Math.random() < 0.7) L.pattern = 0;
   L.pack = Math.random() < 0.3 ? 1 : 0;
   if (L.girl && Math.random() < 0.9) L.beard = 0;
-  if (L.cheeks === 3) L.cheeks = 0;   // no war paint
+  if (L.cheeks === 3) L.cheeks = 0;                                     // no war paint
+  if ([8, 9, 10].includes(L.hat)) L.hat = 0;                            // no crowns or cat ears at work
   return L;
 }
+const POLICE_LOOK = Object.assign({}, DEFAULT_LOOK, { girl: false, top: 6, shirt: 11, pattern: 0, accent: 2, neck: 4, bottom: 0, pants: 3,
+  shoes: 1, shoeColor: 11, hat: 1, hatColor: 6, pack: 0, gloves: 0, glasses: 0, beard: 0, cheeks: 0 });
 function makePerson(L) {
   const root = new THREE.Group(), bodyG = new THREE.Group(); root.add(bodyG);
+  root.rotation.order = 'YXZ';   // (so they can lie down in bed)
   const up = new THREE.Group(); up.position.y = 0.8; bodyG.add(up);
   const hd = new THREE.Group(); hd.position.y = 1.0; up.add(hd);
-  const q = { root, body: bodyG, upper: up, head: hd,
+  const q = { root, body: bodyG, upper: up, head: hd, look: L,
               armL: pivot(up, -0.53, 0.95), armR: pivot(up, 0.53, 0.95), legL: pivot(bodyG, -0.2, 0.8), legR: pivot(bodyG, 0.2, 0.8) };
   dressUp(q, L, peopleMat);
-  // swap the moving face for a still one: eyebrows and a mouth, glued onto the head
-  const face = hd.userData.face;
-  if (face) { hd.remove(face); face.traverse(o => o.geometry && o.geometry.dispose()); hd.userData.face = null; }
-  const f = new THREE.Group(), Z = 0.305, hair = LOOK_OPTIONS.hair[L.hair % LOOK_OPTIONS.hair.length];
-  for (const s of [-1, 1]) box(0.15, 0.035, 0.02, shade(hair, 0.85), s * 0.15, 0.44, Z + 0.008, f);
-  box(0.13, 0.035, 0.02, L.girl ? 0xc0504a : 0x9a4a3a, 0, 0.165, Z + 0.005, f);
-  bakeGroup(f, peopleMat); hd.add(f);
   root.scale.setScalar(SIZE);
   scene.add(root);
   return q;
 }
-// a person walks around the sidewalk of one block: a square ring R from the middle of the block.
+// speech bubbles over people's heads
+const bubbleTex = new Map();
+function bubbleTexture(text, shout) {
+  const key = text + (shout ? '!' : '');
+  if (bubbleTex.has(key)) return bubbleTex.get(key);
+  const c = document.createElement('canvas'), g = c.getContext('2d'), font = `bold ${shout ? 34 : 28}px "Segoe UI", Arial, sans-serif`;
+  g.font = font;
+  const w = Math.min(1000, Math.ceil(g.measureText(text).width) + 36);
+  c.width = w; c.height = 72;
+  g.font = font;
+  g.fillStyle = shout ? '#ffe0d8' : 'rgba(255,255,255,0.95)'; g.strokeStyle = shout ? '#b0201a' : '#333'; g.lineWidth = 4;
+  g.beginPath(); g.roundRect(2, 2, w - 4, 52, 16); g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(w / 2 - 10, 53); g.lineTo(w / 2, 68); g.lineTo(w / 2 + 10, 53); g.fill();   // the little tail
+  g.fillStyle = shout ? '#b0201a' : '#222'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, 29);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.userData.aspect = w / 72;
+  bubbleTex.set(key, t);
+  return t;
+}
+function say(p, text, secs = 2.6, shout = false, quiet = false) {
+  if (!p.bubble) {
+    p.bubble = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
+    p.bubble.renderOrder = 5; scene.add(p.bubble);
+  }
+  const t = bubbleTexture(text, shout);
+  p.bubble.material.map = t; p.bubble.material.needsUpdate = true;
+  p.bubble.scale.set(0.5 * t.userData.aspect, 0.5, 1);
+  p.sayT = secs; p.talkT = quiet ? 0 : Math.min(secs, 0.5 + text.length * 0.05);
+  if (!quiet && Math.hypot(p.x - player.position.x, p.z - player.position.z) < (shout ? 45 : 20)) Sound.talk({ x: p.x, y: p.y, z: p.z }, p.pitch, shout);
+}
+const CHAT = ["Nice day, isn't it?", 'Did you see the game last night?', 'I love this city!', "How's your family?", 'Have you tried the new pizza place?',
+  'So much work today...', 'Look at that cute cat!', "I think it'll rain later.", 'My car is making a funny noise.', 'Haha, that is so funny!',
+  'See you tomorrow!', 'Did you hear the news?', 'The hospital is really busy lately...', "There's a weird flu going around.", 'My neighbour bites his nails a LOT.',
+  'I need a holiday!', 'Yes, exactly!', 'Really? Wow!', 'Oh no!', 'Mm-hmm.', 'I know, right?', 'Have a nice day!'];
+const GREET = ['Hi!', 'Hello!', 'Hey there!', 'Nice hat!', 'Lovely day!', 'Hi, how are you?'];
+const SCREAM = ['AAAH!', 'Help!', 'Run!', 'A thief!', 'Oh no!'];
+
+// ---------- SIDEWALKS: people walk around each block on a square ring R from the middle of the block ----------
 // s = how far around the ring (0 to 8R), starting at the (-R, -R) corner
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-function ringPos(p) {
-  const R = p.R, side = Math.floor(p.s / (2 * R)) % 4, t = p.s - side * 2 * R - R;
+const BLOCK_C = [-75, -25, 25, 75];
+const nearestC = v => BLOCK_C.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a);
+function ringXY(cx, cz, R, s) {
+  s = ((s % (8 * R)) + 8 * R) % (8 * R);
+  const side = Math.floor(s / (2 * R)) % 4, t = s - side * 2 * R - R;
   const [ax, az] = CORNERS[side], [bx, bz] = CORNERS[(side + 1) % 4];
   const dx = (bx - ax) / 2, dz = (bz - az) / 2;   // the way this side of the ring goes
-  return { x: p.cx + (ax + bx) / 2 * R + dx * t, z: p.cz + (az + bz) / 2 * R + dz * t, dx: dx * p.dir, dz: dz * p.dir };
+  return { x: cx + (ax + bx) / 2 * R + dx * t, z: cz + (az + bz) / 2 * R + dz * t, dx, dz };
+}
+function ringS(R, lx, lz) {   // the point on the ring closest to (lx, lz) (measured from the middle of the block)
+  lx = clamp(lx, -R, R); lz = clamp(lz, -R, R);
+  if (Math.abs(lz) >= Math.abs(lx)) return lz < 0 ? lx + R : 4 * R + (R - lx);
+  return lx > 0 ? 2 * R + lz + R : 6 * R + (R - lz);
+}
+const ringDiff = (R, a, b) => { const d = ((b - a) % (8 * R) + 8 * R) % (8 * R); return d > 4 * R ? d - 8 * R : d; };   // shortest way round, + or -
+
+// ---------- the city's homes, shops, offices: found from the furniture ----------
+const shops = [], offices = [], homes = [], shopOf = new Map();
+const productMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+const itemGeo = {};
+function itemGeometry(type) {   // one glued-together piece for each kind of item (for the shelves)
+  if (!itemGeo[type]) {
+    const g = makeItemModel(type); g.updateMatrixWorld(true);
+    const geos = []; g.traverse(o => { if (o.isMesh) geos.push(coloredGeometry(o, o.matrixWorld)); });
+    itemGeo[type] = mergeGeometries(geos); geos.forEach(x => x.dispose());
+    itemGeo[type].computeBoundingBox();
+  }
+  return itemGeo[type];
+}
+function fitScale(type, room) {   // shrink (or grow) a thing so it fits in its space on the shelf, like real packets and fruit
+  const b = itemGeometry(type).boundingBox, wide = Math.max(b.max.x - b.min.x, b.max.z - b.min.z), tall = b.max.y - b.min.y;
+  return Math.min(1.3, room / wide, 0.3 / tall);
+}
+const worldOf = (obj, x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z).applyMatrix4(obj.matrixWorld);
+const yawOf = obj => { const e = obj.matrixWorld.elements; return Math.atan2(e[8], e[10]); };
+const roomPoint = (r, lx, lz) => { const c = Math.cos(r.rot), s = Math.sin(r.rot); return { x: r.x + lx * c + lz * s, z: r.z - lx * s + lz * c }; };
+function spotAt(obj, lx, lz, yawAdd, pose, extra = {}) {
+  const w = worldOf(obj, lx, 0, lz);
+  return Object.assign({ x: w.x, z: w.z, y: playerGround(w.x, w.z, w.y + 0.3), yaw: yawOf(obj) + yawAdd, pose }, extra);
+}
+if (BEFORE) {
+  const SELLS = Object.fromEntries(SHOPS.map(([n, l]) => [n, l]));
+  const inCityRoom = w => { const r = roomAt(w.x, w.z); return r && Math.abs(r.x) < 100 && Math.abs(r.z) < 100 && w.y < 1 ? r : null; };
+  for (const sp of furnSpots) {
+    const base = worldOf(sp.obj), r = sp.t === 'bed' ? true : inCityRoom(base);
+    if (!r) continue;
+    const kind = r.kind;
+    if (sp.t === 'counter' || sp.t === 'slot') {
+      if (!shopOf.has(r)) { const sh = { room: r, name: kind, slots: [], counter: null, keeper: null, mesh: null, dirty: true, alarmT: 0 }; shops.push(sh); shopOf.set(r, sh); }
+      const sh = shopOf.get(r);
+      if (sp.t === 'counter' && !sh.counter) {
+        const keep = spotAt(sp.obj, 0, -0.62, 0, 'stand');
+        keep.via = [spotAt(sp.obj, -sp.len / 2 - 0.55, -0.62, 0, 'stand')];   // walk round the end of the counter
+        sh.counter = { obj: sp.obj, keep, pay: spotAt(sp.obj, 0, 0.95, Math.PI, 'stand'), mid: spotAt(sp.obj, 0, 0, 0, 'stand') };
+      }
+      if (sp.t === 'slot' && SELLS[kind] && LOOT_TABLES[SELLS[kind]]) sh.slots.push({ sp, max: 0, n: 0, type: null });
+    } else if (sp.t === 'desk' && (kind === 'OFFICE' && sp.pc || kind === 'CLINIC')) {
+      const c = sp.chair, w = worldOf(c);
+      const spot = { x: w.x, z: w.z, y: playerGround(w.x, w.z, w.y + 0.3), yaw: yawOf(sp.obj) + Math.PI, pose: 'sit' };
+      spot.via = [spotAt(sp.obj, c.position.x, 1.45, Math.PI, 'stand')];   // come up behind the chair
+      offices.push({ room: r, spot, used: false, clinic: kind === 'CLINIC' });
+    } else if (sp.t === 'bed') {
+      // the flats are upstairs: in the front door, to the bottom of the stairs, up the stairs (we don't see that bit), to the bed
+      const rr = roomAt(base.x, base.z);
+      if (!rr || Math.abs(rr.x) > 100 || Math.abs(rr.z) > 100) continue;
+      const up = base.y > 1, fl = rr.flights && rr.flights[0];
+      if (up && !fl) continue;
+      let path = [];   // (on the ground floor: no stairs)
+      if (up) {
+        const [sx] = roomLocal(rr, fl.bot.x, fl.bot.z);
+        const front = Object.assign(roomPoint(rr, sx, rr.hd - 1.4), { y: 0 }), stairs = { x: fl.bot.x, z: fl.bot.z, y: 0 };
+        front.y = playerGround(front.x, front.z, 0.5); stairs.y = playerGround(stairs.x, stairs.z, 0.5);
+        path = [front, stairs];
+      }
+      const beds = [-0.33, 0.33].map(lx => {
+        const side = Object.assign(spotAt(sp.obj, lx * 2.5, 1.6, Math.PI, 'stand'), { tp: up });   // (tp: "jump" there: they took the stairs)
+        const bed = Object.assign(spotAt(sp.obj, lx, 0.67, 0, 'lie'), { via: [...path, side] });
+        bed.y = base.y + 0.71;
+        const down = up ? [Object.assign({}, path[1], { tp: true }), path[0]] : [];
+        bed.out = [Object.assign({}, side, { tp: false }), ...down];
+        bed.stand = Object.assign({}, side, { tp: false, via: bed.via, out: down });
+        return bed;
+      });
+      homes.push({ room: rr, beds, used: 0 });
+    }
+  }
+  // what each shop sells: the things from its loot table, one kind per shelf space, 3 of each (weapons: 1)
+  for (const sh of shops) {
+    const table = LOOT_TABLES[SELLS[sh.name]], kinds = shuffle(table.map(([t]) => t).filter(t => PRICES[t]));
+    sh.slots.forEach((sl, i) => { sl.type = kinds[i % kinds.length]; sl.max = sl.n = ITEMS[sl.type].weapon ? 1 : (sl.sp.w > 0.7 ? 3 : 2); });
+  }
+}
+// the things on the shelves are built only for the shop you're near (and glued into one piece)
+function buildProducts(sh) {
+  if (sh.mesh) { scene.remove(sh.mesh); sh.mesh.geometry.dispose(); sh.mesh = null; }
+  const geos = [], m = new THREE.Matrix4(), t = new THREE.Matrix4();
+  for (const sl of sh.slots) {
+    if (!sl.n) continue;
+    const weapon = ITEMS[sl.type].weapon;
+    for (let k = 0; k < sl.n; k++) {
+      const dx = weapon ? 0 : (k - (sl.max - 1) / 2) * sl.sp.w / sl.max;
+      m.copy(sl.sp.obj.matrixWorld).multiply(t.makeTranslation(sl.sp.x + dx, sl.sp.y + (weapon ? 0.05 : 0), sl.sp.z));
+      if (weapon) m.multiply(t.makeRotationZ(Math.PI / 2)).multiply(t.makeTranslation(-0.45, 0, 0));   // lying down on the shelf
+      else { const k = fitScale(sl.type, Math.min(0.26, sl.sp.w / sl.max * 0.85)); m.multiply(t.makeRotationY(sl.sp.side < 0 ? Math.PI : 0)).multiply(t.makeScale(k, k, k)); }
+      geos.push(itemGeometry(sl.type).clone().applyMatrix4(m));
+    }
+  }
+  if (geos.length) {
+    sh.mesh = new THREE.Mesh(mergeGeometries(geos), productMat); sh.mesh.receiveShadow = true;
+    scene.add(sh.mesh);
+  }
+  geos.forEach(g => g.dispose());
+  sh.dirty = false;
+}
+const slotPos = (sl, k) => {
+  const weapon = ITEMS[sl.type].weapon, dx = weapon ? 0 : (k - (sl.max - 1) / 2) * sl.sp.w / sl.max;
+  return worldOf(sl.sp.obj, sl.sp.x + dx, sl.sp.y + 0.12, sl.sp.z);
+};
+function restock() { for (const sh of shops) { for (const sl of sh.slots) sl.n = sl.max; sh.dirty = true; } }
+
+// ---------- making the people: shopkeepers, office workers, a doctor, and people who live here ----------
+let police = null;   // the police car (and its two officers)
+if (BEFORE) {
+  const blocks = [];
+  for (const cx of BLOCK_C) for (const cz of BLOCK_C) blocks.push([cx, cz]);
+  const jobs = [];
+  for (const sh of shops) if (sh.counter) jobs.push({ role: 'shopkeeper', room: sh.room, spot: sh.counter.keep, from: 7, to: 20, shop: sh });
+  for (const o of shuffle(offices.slice())) {
+    const n = jobs.filter(j => j.room === o.room).length;
+    if (o.clinic ? n < 1 : n < 2 && jobs.filter(j => j.role === 'office').length < 8)
+      jobs.push({ role: o.clinic ? 'doctor' : 'office', room: o.room, spot: o.spot, from: 8, to: o.clinic ? 18 : 17 });
+  }
+  const total = Math.max(jobs.length + 14, 42);
+  const beds = shuffle(homes.flatMap(h => h.beds.map(b => ({ room: h.room, bed: b }))));
+  for (let i = 0; i < total; i++) {
+    const job = jobs[i] || null, L = randomPersonLook();
+    if (job && job.role === 'office' && Math.random() < 0.7) { L.top = 6; L.neck = Math.random() < 0.6 ? 4 : 0; L.pack = 0; }
+    if (job && job.role === 'doctor') { L.top = 3; L.shirt = 6; L.pack = 0; L.hat = 0; }
+    const p = Object.assign(makePerson(L), {
+      role: job ? job.role : 'resident', job, home: null, R: pick([19.1, 20.3]), cx: 0, cz: 0, s: 0, dir: pick([-1, 1]),
+      x: 0, y: 0, z: 0, yaw: 0, speed: rand(1.15, 1.6), pitch: L.girl ? rand(1.15, 1.4) : rand(0.8, 1.05),
+      mode: 'wander', plan: [], act: 'wander', goal: null, inside: null, spot: null, cross: null, wait: 0,
+      walkT: rand(0, 6), walkAmp: 0, sayT: 0, talkT: 0, greetT: rand(0, 10), chatCool: rand(5, 30), chat: null,
+      fleeT: 0, scaredT: 0, angryT: 0, watchT: 0, checkT: rand(0, 2), snoreT: rand(0, 4), hitN: 0 });
+    // a home: a bed (2 people can share a big bed). If all the beds are taken they still go home, but stay out of sight
+    const b = beds[i % Math.max(1, beds.length)];
+    if (b) {
+      p.home = { room: b.room, bed: b.bed, stand: b.bed.stand, hidden: i >= beds.length };
+      [p.cx, p.cz] = [nearestC(b.room.x), nearestC(b.room.z)];
+    } else [p.cx, p.cz] = pick(blocks);
+    p.s = rand(0, 8 * p.R);
+    people.push(p);
+  }
+  // the police: a car and two officers, waiting out of sight until someone steals something
+  const carMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const g = addCar(0, 0, 0, 'sedan', true, 0xf2f2f2), sz = g.userData.size;
+  for (const s of [-1, 1]) box(sz.L - 1.0, 0.16, 0.02, 0x1a3a8a, -0.1, sz.belt - 0.28, s * (sz.W / 2 + 0.03), g);    // blue stripes
+  box(0.5, 0.07, sz.W - 0.4, 0x222222, 0.1, sz.top + 0.06, 0, g);                                                   // light bar
+  const mesh = bakeWorld(g, carMat);
+  const lights = [0xff2a2a, 0x2a5aff].map((col, i) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.45), new THREE.MeshBasicMaterial({ color: col }));
+    m.position.set(0.1, sz.top + 0.15, (i ? -1 : 1) * 0.3); m.userData.col = new THREE.Color(col); mesh.add(m); return m;
+  });
+  mesh.visible = false; scene.add(mesh);
+  police = { car: { mesh, size: sz, police: true, active: false, lights, seg: null, next: null, s: 0, speed: 0, vmax: 14,
+                    x: 9999, y: 0, z: 9999, hx: 1, hz: 0, blockP: 0, blockC: 0, ignoreC: 0, honkT: 0, pull: 0, pullNow: 0, acc: 0 },
+             cops: [0, 1].map(() => { const c = makePerson(Object.assign({}, POLICE_LOOK, { skin: Math.floor(Math.random() * 8), glasses: Math.random() < 0.3 ? 2 : 0 }));
+               c.root.visible = false; return Object.assign(c, { role: 'police', x: 0, y: 0, z: 0, yaw: 0, active: false, pitch: rand(0.75, 0.9), walkT: 0, walkAmp: 0, sayT: 0, talkT: 0, nav: null }); }) };
 }
 
+// ---------- the cars ----------
 if (BEFORE) {
-  // ---- the cars ----
   const carMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   for (let n = 0, tries = 0; n < 14 && tries < 400; tries++) {
     const A = roadNode(Math.floor(rand(0, ROADS.length)), Math.floor(rand(0, ROADS.length)));
     const seg = roadSeg(A, pick(nextRoads({ i: -9, j: -9 }, A)));
-    const c = { seg, next: null, s: rand(0, seg.len), speed: 0, vmax: rand(7.5, 10), size: null, mesh: null,
-                x: 0, y: 0, z: 0, hx: 1, hz: 0, blockP: 0, blockC: 0, ignoreC: 0, honkT: 0 };
+    const c = { seg, next: null, s: rand(0, seg.len), speed: 0, vmax: rand(7.5, 10), size: null, mesh: null, active: true,
+                x: 0, y: 0, z: 0, hx: 1, hz: 0, blockP: 0, blockC: 0, ignoreC: 0, honkT: 0, pull: 0, pullNow: 0, acc: 0, yieldT: 0 };
     const t = clamp(c.s / seg.len, 0, 1), x = seg.p0.x + (seg.p1.x - seg.p0.x) * t, z = seg.p0.z + (seg.p1.z - seg.p0.z) * t;
     if (traffic.some(o => Math.hypot(o.x - x, o.z - z) < 10)) continue;   // not on top of another car
     const g = addCar(0, 0, 0, undefined, true);
@@ -5117,40 +5483,317 @@ if (BEFORE) {
     placeCar(c);
     traffic.push(c); n++;
   }
-  // ---- the people ----
-  const blocks = [];
-  for (const cx of [-75, -25, 25, 75]) for (const cz of [-75, -25, 25, 75]) blocks.push([cx, cz]);
-  for (let i = 0; i < 30; i++) {
-    const [cx, cz] = pick(blocks), R = pick([19.1, 20.3]);
-    const p = Object.assign(makePerson(randomPersonLook()), {
-      cx, cz, R, s: rand(0, 8 * R), dir: pick([-1, 1]), speed: rand(1.1, 1.6), wait: 0, flee: 0, blocked: 0,
-      cross: null, walkT: rand(0, 6), walkAmp: 0, x: 0, z: 0 });
-    const q = ringPos(p); p.x = q.x; p.z = q.z;
-    p.root.position.set(p.x, heightAt(p.x, p.z) + 0.12, p.z);
-    people.push(p);
+  traffic.push(police.car);   // (it's not driving yet)
+}
+// is a car close to this spot? (people look both ways before crossing the street!)
+const carNear = (x, z, d) => traffic.some(c => c.active && Math.hypot(c.x - x, c.z - z) < d);
+
+// =====================================================================
+//  SHOPPING: take things off the shelves (E), pay at the counter (E). Don't run off without paying!
+// =====================================================================
+const cart = { shop: null, owed: 0, items: [] };   // things you've taken but not paid for yet
+let wanted = null;                                    // you stole something: the police are after you
+let hint = null;                                      // what pressing E would do right now
+const hintEl = document.getElementById('hint'), cartEl = document.getElementById('cart');
+function showCart() {
+  cartEl.style.display = cart.owed > 0 ? '' : 'none';
+  cartEl.textContent = '🛒 To pay: ' + money$(cart.owed);
+}
+const keeperHere = sh => sh && sh.keeper && sh.keeper.act === 'work' && !sh.keeper.plan.length && sh.keeper.mode === 'stay';
+function findHint() {
+  hint = null;
+  if (!playing || dead) return;
+  const P = player.position, here = where(P.x, P.z, P.y), sh = here && here.L === 0 ? shopOf.get(here.r) : null;
+  if (!sh) return;
+  // at the counter: pay
+  if (sh.counter && cart.owed > 0 && cart.shop === sh && dist2(P, sh.counter.mid) < 2.3) {
+    hint = keeperHere(sh) ? { text: `E: Pay ${money$(cart.owed)}`, act: pay } : { text: 'Nobody at the counter... the shop is closed!' };
+    return;
+  }
+  // in front of a shelf: take something
+  const fx = view === 0 ? -Math.sin(camYaw) : Math.sin(player.rotation.y), fz = view === 0 ? -Math.cos(camYaw) : Math.cos(player.rotation.y);
+  let best = null, bestS = 1e9;
+  for (const sl of sh.slots) for (let k = 0; k < sl.n; k++) {
+    const w = slotPos(sl, k), dx = w.x - P.x, dz = w.z - P.z, d = Math.hypot(dx, dz);
+    if (d > 1.7 || w.y > P.y + 2.2) continue;
+    const ahead = (dx * fx + dz * fz) / (d || 1);
+    if (ahead < 0.3) continue;
+    const score = d - ahead;
+    if (score < bestS) { bestS = score; best = sl; }
+  }
+  if (best) {
+    const it = ITEMS[best.type];
+    hint = { text: `E: Take ${it.icon} ${it.name} (${money$(PRICES[best.type])})`, act: () => take(sh, best) };
   }
 }
+function interact() { if (hint && hint.act) hint.act(); }
+function take(sh, sl) {
+  if (!sl.n) return;
+  if (!addItem(sl.type)) { showMsg('Your hotbar is full!', 1200); Sound.nope(); return; }
+  sl.n--; sh.dirty = true;
+  if (cart.shop !== sh) { cart.shop = sh; cart.owed = 0; cart.items = []; cart.warned = false; }
+  cart.owed += PRICES[sl.type]; cart.items.push(sl.type);
+  showCart();
+  Sound.pickup(sl.type);
+  showMsg(`${ITEMS[sl.type].icon} ${ITEMS[sl.type].name}: ${money$(PRICES[sl.type])}. Pay at the counter!`, 1800);
+}
+function putBack(type) {   // (Q inside the shop) put something you haven't paid for back on the shelf
+  const P = player.position, here = where(P.x, P.z, P.y);
+  if (!cart.shop || !here || here.r !== cart.shop.room) return false;
+  const i = cart.items.indexOf(type); if (i < 0) return false;
+  cart.items.splice(i, 1); cart.owed -= PRICES[type];
+  const sl = cart.shop.slots.find(s => s.type === type && s.n < s.max) || cart.shop.slots.find(s => s.type === type);
+  if (sl) { sl.n = Math.min(sl.max, sl.n + 1); cart.shop.dirty = true; }
+  if (!cart.items.length) cart.shop = null;
+  showCart();
+  showMsg(`Put back ${ITEMS[type].icon} ${ITEMS[type].name}`, 1200);
+  return true;
+}
+function pay() {
+  const sh = cart.shop, k = sh.keeper;
+  if (money < cart.owed) {
+    say(k, `That's ${money$(cart.owed)}... you only have ${money$(money)}!`, 3.5);
+    showMsg('Not enough money! Find some in the 🧟 Apocalypse. (Put things back with Q)', 3500);
+    Sound.nope();
+    return;
+  }
+  addMoney(-cart.owed);
+  Sound.register();
+  say(k, pick(['Thank you! Come again!', 'Thanks! Have a nice day!', 'Enjoy!', 'There you go!']), 2.8);
+  k.happyT = 3;
+  showMsg(`💵 Paid ${money$(cart.owed)}. Thank you!`, 2000);
+  cart.shop = null; cart.owed = 0; cart.items = []; showCart();
+}
 
-// is a car close to this spot? (people look both ways before crossing the street!)
-const carNear = (x, z, d) => traffic.some(c => Math.hypot(c.x - x, c.z - z) < d);
+// ---------- you walked out without paying! ----------
+function stoleFrom(sh) {
+  const items = cart.items.slice(), owed = cart.owed;
+  cart.shop = null; cart.owed = 0; cart.items = []; showCart();
+  wanted = { shop: sh, items, owed, t: 0, carT: 3.5, phase: 'call', lostT: 0, shoutT: 0, why: 'theft' };
+  const k = sh.keeper;
+  if (keeperHere(sh)) {   // the shopkeeper runs after you!
+    k.mode = 'chase'; k.chaseT = 12; k.angryT = 12; k.nav = null;
+    say(k, 'STOP! THIEF!', 2.5, true);
+  } else sh.alarmT = 25;  // nobody there: the burglar alarm goes off
+  showMsg(keeperHere(sh) || k && k.mode === 'chase' ? '🚨 You didn\'t pay! The shopkeeper is calling the police!' : '🚨 The alarm went off! The police are coming!', 3500);
+  scarePeople(player.position, 25);
+}
+function scarePeople(at, r) {
+  for (const p of people) {
+    if (p.mode === 'chase' || p.inside || p.act !== 'wander' || Math.hypot(p.x - at.x, p.z - at.z) > r) continue;
+    startFlee(p, at);
+  }
+}
+function startFlee(p, from) {
+  if (p.mode !== 'wander' && p.mode !== 'watch') return;
+  p.mode = 'wander'; p.fleeT = 6; p.scaredT = 7; p.wait = 0; p.chat = null;
+  if (!p.cross) { const q = ringXY(p.cx, p.cz, p.R, p.s); if ((q.dx * p.dir) * (p.x - from.x) + (q.dz * p.dir) * (p.z - from.z) < 0) p.dir = -p.dir; }
+  if (Math.random() < 0.5) say(p, pick(SCREAM), 1.6, true);
+}
+// caught by the police (or the shopkeeper): give the things back, and pay a fine
+function caught(byKeeper) {
+  const w = wanted; wanted = null;
+  let back = 0;
+  for (const type of w.items) {
+    const i = slots.findIndex(s => s && s.type === type);
+    if (i >= 0) { slots[i].count--; if (slots[i].count <= 0) slots[i] = null; back++; }
+  }
+  renderHotbar(); updateHeld();
+  if (w.shop) { for (const sl of w.shop.slots) sl.n = sl.max; w.shop.dirty = true; w.shop.alarmT = 0; }
+  if (byKeeper) {
+    showMsg('😤 The shopkeeper caught you and took the stuff back!', 4000);
+  } else {
+    const fine = Math.min(money, Math.max(500, w.owed * 2));
+    addMoney(-fine);
+    showMsg(`🚓 BUSTED! The police took ${back ? 'back the stolen stuff' : 'you aside'}${fine ? ` and you paid a ${money$(fine)} fine` : ''}.`, 5000);
+  }
+  // the people watching react
+  for (const p of people) if (Math.hypot(p.x - player.position.x, p.z - player.position.z) < 25 && Math.random() < 0.4 && p.act !== 'sleep')
+    setTimeout(() => say(p, pick(['Serves you right!', 'Wow!', 'Did you see that?!', 'Good job, officers!', 'Tsk tsk tsk...'])), rand(400, 1800));
+  endChase();
+}
+function endChase() {
+  for (const c of police.cops) if (c.active) { c.mode = 'return'; c.angryT = 0; }
+  for (const sh of shops) if (sh.keeper && sh.keeper.mode === 'chase') goBackToWork(sh.keeper);
+}
+function goBackToWork(k) { k.mode = 'wander'; k.angryT = 0; k.inside = roomAt(k.x, k.z); k.cross = null; k.goal = null; k.checkT = 0; snapToRing(k); }
+function snapToRing(p) {   // (after running around) find the closest sidewalk ring again
+  p.cx = nearestC(p.x); p.cz = nearestC(p.z);
+  p.s = ringS(p.R, p.x - p.cx, p.z - p.cz);
+}
+// the police car comes from far away, drives to you, and two officers jump out and chase you
+function sendPolice() {
+  const P = player.position, car = police.car;
+  const nodes = []; for (let i = 0; i < ROADS.length; i++) for (let j = 0; j < ROADS.length; j++) nodes.push(roadNode(i, j));
+  const far = nodes.filter(n => { const d = Math.hypot(n.x - P.x, n.z - P.z); return d > 60 && d < 150; });
+  const A = far.length ? pick(far) : nodes.reduce((a, b) => Math.hypot(b.x - P.x, b.z - P.z) > Math.hypot(a.x - P.x, a.z - P.z) ? b : a);
+  const B = nextRoads({ i: -9, j: -9 }, A).reduce((a, b) => Math.hypot(b.x - P.x, b.z - P.z) < Math.hypot(a.x - P.x, a.z - P.z) ? b : a);
+  Object.assign(car, { seg: roadSeg(A, B), next: null, s: 0, speed: 8, active: true, chasing: true, parked: false, leaving: false, pull: 0, pullNow: 0, best: 1e9, bestT: 0, goneT: 0 });
+  car.mesh.visible = true;
+  placeCar(car);
+  wanted.phase = 'driving';
+}
+function copsOut() {
+  const car = police.car;
+  car.parked = true; car.chasing = false; car.pull = 2.0;
+  police.cops.forEach((c, i) => {
+    const side = i ? 1.4 : -1.4;
+    Object.assign(c, { active: true, mode: 'chase', x: car.x - car.hz * side, z: car.z + car.hx * side, nav: null, angryT: 99, shoutT: rand(0.5, 2) });
+    c.y = playerGround(c.x, c.z, c.y + 1); c.root.visible = true;
+  });
+  say(police.cops[0], 'STOP! POLICE!', 2.5, true);
+  wanted.phase = 'foot';
+}
+// walking somewhere when there might be a building in the way: through the doors
+function navTarget(c, tx, tz, tRoom) {
+  const cr = roomAt(c.x, c.z);
+  if (cr && cr !== tRoom) {   // get out of this building first
+    if (c.nav !== 'out2') c.nav = Math.hypot(c.x - cr.doorIn.x, c.z - cr.doorIn.z) < 0.8 ? 'out2' : 'out1';
+    return c.nav === 'out1' ? cr.doorIn : cr.doorOut;
+  }
+  if (!cr && tRoom) {         // go in through the front door
+    if (c.nav !== 'in2') c.nav = Math.hypot(c.x - tRoom.doorOut.x, c.z - tRoom.doorOut.z) < 1.0 ? 'in2' : 'in1';
+    return c.nav === 'in1' ? tRoom.doorOut : tRoom.doorIn;
+  }
+  c.nav = null;
+  return { x: tx, z: tz };
+}
+function runAfter(c, speed, dt) {   // chase you (around walls and through doors)
+  const P = player.position, here = roomAt(P.x, P.z);
+  const t = navTarget(c, P.x, P.z, here);
+  const dx = t.x - c.x, dz = t.z - c.z, d = Math.hypot(dx, dz);
+  if (d > 0.05) {
+    const v = new THREE.Vector3(c.x + dx / d * Math.min(d, speed * dt), c.y, c.z + dz / d * Math.min(d, speed * dt));
+    collide(v, 0.3, c.y);
+    c.x = v.x; c.z = v.z; c.yaw = Math.atan2(dx, dz);
+  }
+  c.y = playerGround(c.x, c.z, c.y + 0.4);
+  return Math.hypot(P.x - c.x, P.z - c.z) < 1.0 && Math.abs(P.y - c.y) < 1.6;
+}
 
-let trafficSoundT = 0;
+// =====================================================================
+//  PEOPLE'S DAY: wake up, go to work (or walk around and chat), go home, sleep
+// =====================================================================
+function wantNow(p, h) {
+  if (h >= 21.5 || h < 6.5) return 'sleep';
+  if (p.job && h >= p.job.from && h < p.job.to) return 'work';
+  if (h >= 20) return 'home';
+  return 'wander';
+}
+// make a plan: walk out of the building you're in, along the sidewalks (crossing streets), in through a door, to the spot
+function planTo(p, want) {
+  p.goal = want; p.plan = []; p.chat = null; p.mode = 'go';
+  let dest = null;
+  if (want === 'work' && p.job) dest = { room: p.job.room, spot: p.job.spot };
+  if ((want === 'sleep' || want === 'home') && p.home) dest = { room: p.home.room, spot: want === 'sleep' && !p.home.hidden ? p.home.bed : p.home.stand };
+  if (p.inside && (!dest || dest.room !== p.inside)) {   // go out the door first
+    const r = p.inside, cx = nearestC(r.x), cz = nearestC(r.z), s = ringS(p.R, r.doorOut.x - cx, r.doorOut.z - cz);
+    p.plan.push({ t: 'pts', pts: [...leavePath(p.spot), r.doorIn, r.doorOut, ringXY(cx, cz, p.R, s)], exit: { cx, cz, s } });
+  }
+  if (dest && dest.room === p.inside) {
+    // (in the same building: from the bed to standing next to it is just a step)
+    const sameFloor = p.spot && dest.spot.via && p.spot.via && p.spot.via[p.spot.via.length - 1] === dest.spot.via[dest.spot.via.length - 1];
+    p.plan.push({ t: 'pts', pts: sameFloor ? [dest.spot] : [...leavePath(p.spot), ...(dest.spot.via || []), dest.spot] });
+  } else if (dest) {
+    const r = dest.room, cx = nearestC(r.x), cz = nearestC(r.z);
+    p.plan.push({ t: 'ring', cx, cz, s: ringS(p.R, r.doorOut.x - cx, r.doorOut.z - cz) });
+    p.plan.push({ t: 'pts', pts: [r.doorOut, r.doorIn, ...(dest.spot.via || []), dest.spot], enter: r });
+  }
+  p.plan.push({ t: 'do', act: dest ? want : 'wander', spot: dest ? dest.spot : null });
+  p.spot = null;
+}
+const leavePath = sp => !sp ? [] : sp.out ? sp.out : sp.via ? sp.via.slice().reverse() : [];
+// put someone straight where they should be (when the game starts)
+function placeNow(p, h) {
+  const want = wantNow(p, h);
+  p.goal = want; p.plan = [];
+  let dest = null;
+  if (want === 'work' && p.job) dest = { room: p.job.room, spot: p.job.spot };
+  if ((want === 'sleep' || want === 'home') && p.home) dest = { room: p.home.room, spot: want === 'sleep' && !p.home.hidden ? p.home.bed : p.home.stand };
+  if (dest) { p.inside = dest.room; p.spot = dest.spot; p.act = want; p.mode = 'stay'; p.x = dest.spot.x; p.z = dest.spot.z; p.y = dest.spot.y; p.yaw = dest.spot.yaw; }
+  else { p.inside = null; p.act = 'wander'; p.mode = 'wander'; const q = ringXY(p.cx, p.cz, p.R, p.s); p.x = q.x; p.z = q.z; p.y = playerGround(q.x, q.z, 1); }
+}
+function walkTo(p, t, speed, dt) {   // returns true when there
+  if (t.tp) { p.x = t.x; p.z = t.z; p.y = t.y; return true; }   // (up or down the stairs)
+  const dx = t.x - p.x, dz = t.z - p.z, d = Math.hypot(dx, dz), step = speed * dt;
+  if (d <= step) { p.x = t.x; p.z = t.z; return true; }
+  p.x += dx / d * step; p.z += dz / d * step; p.hx = dx; p.hz = dz;
+  return false;
+}
+// crossing the street at a corner, to the next block. Look both ways first!
+function startCross(p, k, alongX) {
+  const R = p.R, [sx, sz] = CORNERS[k];
+  const ncx = p.cx + (alongX ? sx * 50 : 0), ncz = p.cz + (alongX ? 0 : sz * 50);
+  if (Math.abs(ncx) > 100 || Math.abs(ncz) > 100) return false;
+  const x0 = p.cx + sx * R, z0 = p.cz + sz * R, nsx = alongX ? -sx : sx, nsz = alongX ? sz : -sz;
+  const x1 = ncx + nsx * R, z1 = ncz + nsz * R, nk = CORNERS.findIndex(([a, b]) => a === nsx && b === nsz);
+  p.cross = { x0, z0, x1, z1, t: 0, wait: 0, len: Math.hypot(x1 - x0, z1 - z0), cx: ncx, cz: ncz, s: nk * 2 * R };
+  return true;
+}
+function doCross(p, speed, dt) {   // returns true when on the other side
+  const k = p.cross;
+  // still on the sidewalk and a car is coming: wait. (Once you're out on the road, keep going: don't stop in front of a car!)
+  if (k.t < 0.3 && k.wait < 4 && p.fleeT <= 0 && carNear(p.x, p.z, 9)) { k.wait += dt; return false; }
+  k.t = Math.min(k.len, k.t + speed * dt);
+  p.x = k.x0 + (k.x1 - k.x0) * k.t / k.len; p.z = k.z0 + (k.z1 - k.z0) * k.t / k.len;
+  p.hx = k.x1 - k.x0; p.hz = k.z1 - k.z0;
+  if (k.t >= k.len) { p.cx = k.cx; p.cz = k.cz; p.s = k.s; p.cross = null; return true; }
+  return false;
+}
+// walk along the ring towards s (on another block: go to the right corner and cross)
+function ringGo(p, st, speed, dt) {   // returns true when there
+  if (p.cross) { doCross(p, speed, dt); return false; }
+  const R = p.R;
+  let target = st.s, crossing = null;
+  if (p.cx !== st.cx || p.cz !== st.cz) {
+    const dx = Math.sign(st.cx - p.cx), dz = Math.sign(st.cz - p.cz);
+    const sx = dx || (p.x >= p.cx ? 1 : -1), sz = dz || (p.z >= p.cz ? 1 : -1);
+    const k = CORNERS.findIndex(([a, b]) => a === sx && b === sz);
+    target = k * 2 * R; crossing = [k, dx !== 0];
+  }
+  const d = ringDiff(R, p.s, target), step = speed * dt;
+  if (Math.abs(d) <= step) {
+    p.s = target;
+    if (crossing) { startCross(p, ...crossing); return false; }
+    return true;
+  }
+  p.s = ((p.s + Math.sign(d) * step) % (8 * R) + 8 * R) % (8 * R);
+  const q = ringXY(p.cx, p.cz, R, p.s); p.x = q.x; p.z = q.z; p.hx = q.dx * Math.sign(d); p.hz = q.dz * Math.sign(d);
+  return false;
+}
+
+let lastH = 7, trafficSoundT = 0, flashT = 0;
 function updateBefore(dt) {
   if (!BEFORE) return;
-  const P = player.position, cam = camera.position, far = scene.fog.far + 10;
+  const P = player.position, cam = camera.position, far = scene.fog.far + 10, h = clockH();
+  if (lastH < 6 && h >= 6) restock();   // every morning the shops get new things
+  lastH = h;
   // ---------- cars ----------
+  const pc = police.car;
   for (const c of traffic) {
+    if (!c.active) continue;
     c.mesh.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < far;
     if (!dt) continue;
     const { L } = c.size;
     // how fast it wants to go: slower through crossings and when turning
-    let want = c.seg.turn ? (c.seg.straight ? c.vmax * 0.8 : 4.5) : c.vmax;
+    let want = c.seg.turn ? (c.seg.straight ? c.vmax * 0.8 : c.police ? 6 : 4.5) : c.vmax;
     let waitHere = false;
     if (!c.seg.turn) {
-      want = Math.min(want, 4.5 + (c.seg.len - c.s) * 0.6);
+      want = Math.min(want, (c.police ? 6 : 4.5) + (c.seg.len - c.s) * 0.6);
       const u = crossingUsedBy.get(c.seg.B.i + ',' + c.seg.B.j);
-      if (u && u !== c) { waitHere = true; want = Math.min(want, Math.max(0, c.seg.len - c.s - 0.2) * 1.4); }   // someone else is in the crossing
+      if (u && u !== c && !c.police) { waitHere = true; want = Math.min(want, Math.max(0, c.seg.len - c.s - 0.2) * 1.4); }   // someone else is in the crossing
     }
+    // a police car with its siren on: slow down, and get out of its way
+    if (!c.police && pc.active && pc.chasing) {
+      const rx = c.x - pc.x, rz = c.z - pc.z, d = Math.hypot(rx, rz);
+      if (d < 35) want = Math.min(want, 4);
+      const f = rx * pc.hx + rz * pc.hz;
+      if (!c.seg.turn && f > 0 && f < 28 && Math.abs(rx * pc.hz - rz * pc.hx) < 1.5 && c.hx * pc.hx + c.hz * pc.hz > 0.7) c.yieldT = 2.5;
+    }
+    c.yieldT = Math.max(0, (c.yieldT || 0) - dt);
+    if (!c.police) c.pull = c.yieldT > 0 ? 2.0 : 0;
+    if (c.yieldT > 0) want = 0;
+    if (c.parked) want = 0;
     // anything in front of it? you, a person, or another car
     let gap = 1e9, who = null, blocker = null;
     const ahead = (ox, oz, r, wide, what, obj = null) => {
@@ -5161,15 +5804,18 @@ function updateBefore(dt) {
       if (g < gap) { gap = g; who = what; blocker = obj; }
     };
     if (!dead && Math.abs(P.y - c.y) < 2.5) ahead(P.x, P.z, PR, 1.7, 'player');
-    for (const p of people) ahead(p.x, p.z, 0.3, 1.6, 'person');
+    for (const p of people) if (!p.inside) ahead(p.x, p.z, 0.3, 1.6, 'person');
+    for (const p of police.cops) if (p.active) ahead(p.x, p.z, 0.3, 1.6, 'person');
     if (c.ignoreC <= 0) for (const o of traffic) {
-      if (o === c) continue;
+      if (o === c || !o.active || o.pullNow > 1.5) continue;   // (cars pulled over at the side aren't in the way)
       const along = Math.abs(o.hx * c.hx + o.hz * c.hz);
       ahead(o.x, o.z, along * o.size.L / 2 + (1 - along) * o.size.W / 2, 1.9, 'car', o);
     }
     if (gap < 1.6) want = 0; else want = Math.min(want, (gap - 1.6) * 1.4);
     // speed up gently, brake hard
+    const was = c.speed;
     c.speed = want < c.speed ? Math.max(want, c.speed - 14 * dt) : Math.min(want, c.speed + 3.5 * dt);
+    c.acc = (c.speed - was) / dt;
     // stuck behind you: HONK! Stuck behind another car for a long time: squeeze past (so cars never get stuck forever)
     c.honkT -= dt; c.ignoreC -= dt;
     const stopped = c.speed < 0.3 && want < 0.3;
@@ -5180,112 +5826,337 @@ function updateBefore(dt) {
     c.s += c.speed * dt;
     if (waitHere) c.s = Math.min(c.s, c.seg.len - 0.01);
     while (c.s >= c.seg.len) { c.s -= c.seg.len; driveOn(c); }
-    placeCar(c);
+    placeCar(c, dt);
   }
-  // engines: the 3 closest cars hum
-  trafficSoundT -= dt;
-  if (dt && trafficSoundT <= 0) {
-    trafficSoundT = 0.5;
-    traffic.map(c => [Math.hypot(c.x - P.x, c.z - P.z), c]).filter(a => a[0] < 32).sort((a, b) => a[0] - b[0]).slice(0, 3)
-      .forEach(([, c]) => Sound.engine({ x: c.x, y: c.y, z: c.z }, c.speed));
-  }
-  // ---------- people ----------
-  for (const p of people) {
-    const show = Math.hypot(p.x - cam.x, p.z - cam.z) < 70;
-    p.root.visible = show;
-    if (!dt) continue;
-    p.flee = Math.max(0, p.flee - dt);
-    const speed = p.flee > 0 ? 4.2 : p.speed;
-    let moving = false, hx = 0, hz = 0;
-    if (p.cross) {
-      // crossing the street (on the crosswalk)
-      const k = p.cross;
-      // still on the sidewalk and a car is coming: wait. (Once you're out on the road, keep going: don't stop in front of a car!)
-      if (k.t < 0.3 && k.wait < 4 && p.flee <= 0 && carNear(p.x, p.z, 9)) k.wait += dt;
-      else {
-        k.t = Math.min(k.len, k.t + speed * dt);
-        p.x = k.x0 + (k.x1 - k.x0) * k.t / k.len; p.z = k.z0 + (k.z1 - k.z0) * k.t / k.len;
-        hx = k.x1 - k.x0; hz = k.z1 - k.z0; moving = true;
-        if (k.t >= k.len) { p.cx = k.cx; p.cz = k.cz; p.s = k.s; p.cross = null; }
-      }
-    } else if (p.wait > 0) {
-      p.wait -= dt;   // stopped to look at something
-    } else {
-      const q = ringPos(p);
-      // you're in the way: stop (and after a while turn around)
-      const dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz);
-      if (d < 1.2 && dx * q.dx + dz * q.dz > 0 && Math.abs(P.y - p.root.position.y) < 2) {
-        p.blocked += dt; hx = q.dx; hz = q.dz;
-        if (p.blocked > 1.5) { p.dir = -p.dir; p.blocked = 0; }
-      } else {
-        p.blocked = 0;
-        const R = p.R, before = p.s;
-        p.s = ((p.s + p.dir * speed * dt) % (8 * R) + 8 * R) % (8 * R);
-        // went past a corner? maybe cross the street to the next block
-        const sideB = Math.floor(before / (2 * R)), sideA = Math.floor(p.s / (2 * R));
-        if (sideA !== sideB && p.flee <= 0 && Math.random() < 0.3) {
-          const k = p.dir > 0 ? (sideB + 1) % 4 : sideB;   // the corner we just went round
-          const [sx, sz] = CORNERS[k], alongX = sideB % 2 === 0;   // were we walking along x?
-          const ncx = p.cx + (alongX ? sx * 50 : 0), ncz = p.cz + (alongX ? 0 : sz * 50);
-          const x0 = p.cx + sx * R, z0 = p.cz + sz * R;
-          const x1 = ncx + (alongX ? -sx : sx) * R, z1 = ncz + (alongX ? sz : -sz) * R;
-          if (Math.abs(ncx) < 100 && Math.abs(ncz) < 100 && !carNear((x0 + x1) / 2, (z0 + z1) / 2, 16)) {
-            const nk = CORNERS.findIndex(([a, b]) => a === (alongX ? -sx : sx) && b === (alongX ? sz : -sz));
-            p.cross = { x0, z0, x1, z1, t: 0, wait: 0, len: Math.hypot(x1 - x0, z1 - z0), cx: ncx, cz: ncz, s: nk * 2 * R };
-            p.s = k * 2 * R;
-          }
-        }
-        if (!p.cross && p.flee <= 0 && Math.random() < dt * 0.03) p.wait = rand(1, 4);
-        const q2 = p.cross ? { x: p.cross.x0, z: p.cross.z0 } : ringPos(p);
-        p.x = q2.x; p.z = q2.z; hx = q.dx; hz = q.dz; moving = true;
+  // the police car: lights flashing, siren on; it stops near you and the officers get out
+  if (pc.active) {
+    flashT += dt;
+    const on = pc.chasing || pc.parked, blink = Math.floor(flashT * 5) % 2;
+    pc.lights.forEach((l, i) => l.material.color.copy(l.userData.col).multiplyScalar(on ? (blink === i ? 1 : 0.15) : 0.15));
+    if (pc.chasing && dt) {
+      const d = Math.hypot(pc.x - P.x, pc.z - P.z);
+      if (d < pc.best - 1) { pc.best = d; pc.bestT = 0; } else pc.bestT += dt;
+      if ((d < 20 || pc.bestT > 8) && !pc.seg.turn && pc.s > 2) copsOut();   // (not in the middle of a crossing)
+    }
+    if (pc.leaving) {   // drives away, and disappears when it's far from you
+      pc.goneT += dt;
+      if (Math.hypot(pc.x - P.x, pc.z - P.z) > 90 || pc.goneT > 40) {
+        pc.active = false; pc.mesh.visible = false; pc.x = pc.z = 9999;
+        for (const [k, v] of crossingUsedBy) if (v === pc) crossingUsedBy.delete(k);
       }
     }
-    p.root.position.set(p.x, heightAt(p.x, p.z) + (p.cross ? 0.03 : 0.12), p.z);
-    if (hx || hz) p.root.rotation.y += wrapAngle(Math.atan2(hx, hz) - p.root.rotation.y) * Math.min(1, dt * 8);
-    if (!show) continue;
-    // walking: legs and arms swing (faster when running away)
-    const run = p.flee > 0;
-    p.walkAmp = ease(p.walkAmp, moving ? (run ? 1.05 : 0.6) : 0, 10, dt);
-    if (moving) p.walkT += dt * speed * (run ? 3 : 5.5);
-    const swing = Math.sin(p.walkT) * p.walkAmp;
-    p.legL.rotation.x = swing; p.legR.rotation.x = -swing;
-    p.armL.rotation.set(-swing, 0, -0.06); p.armR.rotation.set(swing, 0, 0.06);
+  }
+  if (dt) {
+    // engines: the 3 closest cars hum, and the siren wails
+    const near = traffic.filter(c => c.active).map(c => [Math.hypot(c.x - P.x, c.z - P.z), c]).sort((a, b) => a[0] - b[0]).slice(0, 3).map(a => a[1]);
+    Sound.cars(near);
+    Sound.siren(pc.active && (pc.chasing || pc.parked) ? pc : null);
+    for (const sh of shops) if (sh.alarmT > 0) { const k = Math.floor(sh.alarmT); sh.alarmT -= dt; if (Math.floor(sh.alarmT) !== k) Sound.alarm({ x: sh.room.x, y: 0, z: sh.room.z }); }
+  }
+
+  // ---------- the shops: build the things on the shelves of the shop you're near ----------
+  for (const sh of shops) {
+    const near = Math.hypot(sh.room.x - P.x, sh.room.z - P.z) < 40;
+    if (near && (sh.dirty || !sh.mesh)) buildProducts(sh);
+    else if (!near && sh.mesh) { scene.remove(sh.mesh); sh.mesh.geometry.dispose(); sh.mesh = null; }
+  }
+  if (dt) {
+    findHint();
+    hintEl.style.display = hint ? 'block' : 'none';
+    if (hint) hintEl.textContent = hint.text;
+    const here = where(P.x, P.z, P.y), inShop = here && here.L === 0 ? shopOf.get(here.r) : null;
+    // say hello when you come into a shop
+    if (inShop && inShop !== updateBefore.lastShop && keeperHere(inShop)) say(inShop.keeper, `Welcome to the ${inShop.name.toLowerCase()}!`, 2.5);
+    updateBefore.lastShop = inShop;
+    // walking to the door with things you haven't paid for...
+    if (cart.owed > 0 && cart.shop === inShop && !cart.warned && keeperHere(inShop) && dist2(P, inShop.room.doorIn) < 2.6) {
+      cart.warned = true; say(inShop.keeper, "Hey! You have to pay for that!", 2.5); inShop.keeper.angryT = 2.5;
+    }
+    // ...and out of the door: stealing!
+    if (cart.owed > 0 && cart.shop && (!here || here.r !== cart.shop.room)) stoleFrom(cart.shop);
+  }
+
+  // ---------- the chase ----------
+  if (wanted && dt) {
+    wanted.t += dt;
+    if (wanted.phase === 'call' && (wanted.carT -= dt) <= 0) sendPolice();
+    const k = wanted.shop.keeper;
+    if (k && k.mode === 'chase') {
+      k.chaseT -= dt;
+      if (runAfter(k, 5.2, dt)) { say(k, 'Give me that!', 2, true); caught(true); }
+      else if (k.chaseT <= 0 || dist2(k, P) > 30) { say(k, pick(["I'm calling the police!", 'Come back here!!']), 2.5, true); goBackToWork(k); }
+    }
+    let nearest = 1e9;
+    for (const c of police.cops) {
+      if (!wanted || !c.active || c.mode !== 'chase') continue;
+      if (runAfter(c, 7.0, dt)) { say(c, "Got you! You're coming with us.", 3); caught(false); break; }
+      nearest = Math.min(nearest, dist2(c, P));
+      c.shoutT -= dt;
+      if (c.shoutT <= 0) { c.shoutT = rand(3, 5); say(c, pick(['STOP! POLICE!', 'Freeze!', 'Stop right there!', "You can't run forever!", 'Stop, thief!']), 2, true); }
+    }
+    if (wanted && wanted.phase === 'foot') {
+      wanted.lostT = nearest > 45 ? wanted.lostT + dt : 0;
+      if (wanted.lostT > 10 || wanted.t > 120) { showMsg("😅 You got away... this time!", 3500); wanted = null; endChase(); }
+    }
+    // people around the chase: run away if it comes close, or stop and watch
+    if (wanted) for (const p of people) {
+      if (p.inside || p.act !== 'wander' || p.mode !== 'wander' && p.mode !== 'watch') continue;
+      const d = dist2(p, P);
+      if (d < 7) startFlee(p, P);
+      else if (d < 20 && p.fleeT <= 0 && !p.cross) { p.mode = 'watch'; p.watchT = 2; p.scaredT = 2; }
+    }
+  }
+  // the officers walk back to their car and drive off
+  for (const c of police.cops) {
+    if (!c.active || c.mode !== 'return' || !dt) continue;
+    const t = navTarget(c, pc.x, pc.z, null);
+    const dx = t.x - c.x, dz = t.z - c.z, d = Math.hypot(dx, dz);
+    if (d > 0.05) { c.x += dx / d * Math.min(d, 2.5 * dt); c.z += dz / d * Math.min(d, 2.5 * dt); c.yaw = Math.atan2(dx, dz); }
+    c.y = playerGround(c.x, c.z, c.y + 0.4);
+    if (Math.hypot(c.x - pc.x, c.z - pc.z) < 1.6) { c.active = false; c.root.visible = false; if (c.bubble) c.bubble.visible = false; }
+  }
+  if (pc.active && pc.parked && !wanted && police.cops.every(c => !c.active)) { pc.parked = false; pc.leaving = true; pc.pull = 0; pc.vmax = 9; pc.goneT = 0; }
+
+  // ---------- people ----------
+  for (const p of people) {
+    if (dt) updatePerson(p, dt, h);
+    animatePerson(p, dt, cam);
+  }
+  for (const c of police.cops) if (c.active) animatePerson(c, dt, cam);
+}
+
+function updatePerson(p, dt, h) {
+  const P = player.position;
+  p.sayT -= dt; p.talkT -= dt; p.greetT -= dt; p.chatCool -= dt; p.angryT -= dt; p.scaredT -= dt; p.fleeT = Math.max(0, p.fleeT - dt);
+  p.happyT = (p.happyT || 0) - dt;
+  p.moving = false;
+  if (p.mode === 'chase') return;   // (the chase is run in updateBefore)
+  // ---- check the time now and then: time to go to work? home? to bed? ----
+  p.checkT -= dt;
+  if (p.checkT <= 0 && p.fleeT <= 0) {
+    p.checkT = rand(1.5, 3);
+    if (p.mode === 'go' && p.plan[0] && p.plan[0].t === 'pts') p.checkT = 0.5;   // (going through a door or up the stairs: finish that first)
+    else {
+    const want = wantNow(p, h);
+    if (want !== p.goal) {
+      if (p.chat) endChat(p);
+      if (p.mode === 'stay' && p.act === 'home' && want === 'sleep') planTo(p, 'sleep');
+      else if (!(want === 'wander' && p.act === 'wander' && !p.inside)) planTo(p, want);
+      else p.goal = want;
+      if (p.act === 'sleep' && want !== 'sleep' && Math.random() < 0.5) say(p, pick(['*yaaawn*', 'Good morning!', 'Time for work...']), 2.2);
+    }
+    }
+  }
+  const speed = p.fleeT > 0 ? 4.2 : p.speed;
+  // ---- following a plan ----
+  if (p.mode === 'go') {
+    const st = p.plan[0];
+    if (!st) { p.mode = 'wander'; return; }
+    p.moving = true;
+    if (st.t === 'pts') {
+      st.i = st.i || 0;
+      if (walkTo(p, st.pts[st.i], speed, dt)) {
+        st.i++;
+        if (st.i >= st.pts.length) {
+          if (st.enter) p.inside = st.enter;
+          if (st.exit) { p.inside = null; p.cx = st.exit.cx; p.cz = st.exit.cz; p.s = st.exit.s; }
+          p.plan.shift();
+        }
+      }
+    } else if (st.t === 'ring') {
+      if (ringGo(p, st, speed, dt)) p.plan.shift();
+    } else if (st.t === 'do') {
+      p.plan.shift();
+      p.act = st.act; p.spot = st.spot;
+      if (st.spot) { p.mode = 'stay'; p.x = st.spot.x; p.z = st.spot.z; p.yaw = st.spot.yaw; }
+      else p.mode = 'wander';
+      if (st.act === 'sleep' && Math.random() < 0.5) say(p, pick(['Good night!', '*yaaawn*', 'So tired...']), 2);
+    }
+    p.y = p.mode === 'stay' ? p.spot.y : playerGround(p.x, p.z, p.y + 0.4);
+    return;
+  }
+  if (p.mode === 'stay') {
+    p.y = p.spot.y;
+    // shopkeepers and office workers say hello when you come close
+    if (p.act === 'work' && p.greetT <= 0 && p.sayT <= 0 && dist2(p, P) < 2.8 && Math.random() < 0.02) { p.greetT = 30; say(p, pick(['Hello!', 'Can I help you?', 'Hi there!', 'Good to see you!'])); }
+    if (p.act === 'sleep') {   // snore
+      p.snoreT -= dt;
+      if (p.snoreT <= 0) { p.snoreT = 3.9; if (dist2(p, P) < 12 && Math.abs(p.y - P.y) < 2.5) { Sound.snore({ x: p.x, y: p.y, z: p.z }); say(p, 'Z z z . . .', 2.6, false, true); } }
+    }
+    return;
+  }
+  if (p.mode === 'watch') {   // stopped to watch the chase
+    p.watchT -= dt; p.hx = P.x - p.x; p.hz = P.z - p.z;
+    if (p.watchT <= 0) p.mode = 'wander';
+    return;
+  }
+  // ---- walking around the block (wander) ----
+  if (p.inside) { planTo(p, 'wander'); return; }
+  if (p.chat) {   // talking with someone
+    const q = p.chat.with;
+    p.hx = q.x - p.x; p.hz = q.z - p.z;
+    p.chat.t -= dt;
+    if (p.chat.lead) {
+      p.chat.turnT -= dt;
+      if (p.chat.turnT <= 0) {
+        p.chat.turnT = rand(1.6, 2.6);
+        const who = p.chat.next ? q : p; p.chat.next = !p.chat.next;
+        say(who, pick(CHAT), p.chat.turnT - 0.2);
+      }
+    }
+    if (p.chat.t <= 0) endChat(p);
+    return;
+  }
+  if (p.cross) { doCross(p, speed, dt); p.moving = true; p.y = playerGround(p.x, p.z, p.y + 0.4); return; }
+  if (p.wait > 0 && p.fleeT <= 0) { p.wait -= dt; return; }
+  // you're in the way: stop (and after a while turn around)
+  const q = ringXY(p.cx, p.cz, p.R, p.s), dxp = P.x - p.x, dzp = P.z - p.z, dp = Math.hypot(dxp, dzp);
+  if (dp < 1.2 && dxp * q.dx * p.dir + dzp * q.dz * p.dir > 0 && Math.abs(P.y - p.y) < 2 && p.fleeT <= 0) {
+    p.blocked = (p.blocked || 0) + dt; p.hx = q.dx * p.dir; p.hz = q.dz * p.dir;
+    if (p.blocked > 1.5) { p.dir = -p.dir; p.blocked = 0; if (Math.random() < 0.5) say(p, pick(['Excuse me!', 'Oops, sorry!', 'Pardon me!'])); }
+    return;
+  }
+  p.blocked = 0;
+  // say hi to you
+  if (dp < 3 && p.greetT <= 0 && p.sayT <= 0 && p.fleeT <= 0 && Math.random() < 0.02) { p.greetT = 30; say(p, pick(GREET)); }
+  const R = p.R, before = p.s;
+  p.s = ((p.s + p.dir * speed * dt) % (8 * R) + 8 * R) % (8 * R);
+  // went past a corner? maybe cross the street to the next block
+  const sideB = Math.floor(before / (2 * R)), sideA = Math.floor(p.s / (2 * R));
+  if (sideA !== sideB && p.fleeT <= 0 && Math.random() < 0.3) {
+    const k = p.dir > 0 ? (sideB + 1) % 4 : sideB;   // the corner we just went round
+    p.s = k * 2 * R;
+    const [cx0, cz0] = CORNERS[k];
+    if (!carNear(p.cx + cx0 * 25, p.cz + cz0 * 25, 14)) startCross(p, k, sideB % 2 === 0);
+  }
+  if (!p.cross && p.fleeT <= 0 && Math.random() < dt * 0.03) p.wait = rand(1, 4);   // stop and look around
+  const q2 = p.cross ? { x: p.cross.x0, z: p.cross.z0 } : ringXY(p.cx, p.cz, R, p.s);
+  p.x = q2.x; p.z = q2.z; p.hx = q.dx * p.dir; p.hz = q.dz * p.dir; p.moving = true;
+  p.y = playerGround(p.x, p.z, p.y + 0.4);
+  // bump into someone you could talk to
+  p.lookT = (p.lookT || 0) - dt;
+  if (p.chatCool <= 0 && p.lookT <= 0 && p.fleeT <= 0 && !p.cross) {
+    p.lookT = rand(0.8, 1.5);
+    for (const o of people) {
+      if (o === p || o.mode !== 'wander' || o.chat || o.cross || o.inside || o.fleeT > 0 || o.chatCool > 0 || dist2(o, p) > 2.4) continue;
+      if (Math.random() < 0.4) {
+        const t = rand(6, 11);
+        p.chat = { with: o, t, lead: true, turnT: 0.3, next: false }; o.chat = { with: p, t, lead: false };
+        p.wait = o.wait = 0;
+      }
+      break;
+    }
+  }
+}
+function endChat(p) {
+  const q = p.chat && p.chat.with;
+  p.chat = null; p.chatCool = rand(20, 45);
+  if (q && q.chat && q.chat.with === p) { q.chat = null; q.chatCool = rand(20, 45); }
+}
+
+// moves the arms and legs, the face, and the speech bubble
+function animatePerson(p, dt, cam) {
+  const hidden = p.mode === 'stay' && p.act !== 'work' && p.home && p.home.hidden && p.inside;
+  const d = Math.hypot(p.x - cam.x, p.z - cam.z), show = !hidden && d < (p.inside ? 32 : 70);
+  p.root.visible = show;
+  if (p.bubble) {
+    p.bubble.visible = show && p.sayT > 0 && d < 30;
+    if (p.bubble.visible) p.bubble.position.set(p.x, p.y + (p.mode === 'stay' && p.spot && p.spot.pose === 'lie' ? 1.2 : 2.25), p.z);
+  }
+  if (!show || !dt) return;
+  const pose = p.mode === 'stay' && p.spot ? p.spot.pose : 'stand';
+  const R = p.root;
+  R.position.set(p.x, p.y, p.z);
+  // which way to face
+  if (pose !== 'stand' || (p.mode === 'stay')) R.rotation.y = p.yaw;
+  else if (p.hx || p.hz) R.rotation.y += wrapAngle(Math.atan2(p.hx, p.hz) - R.rotation.y) * Math.min(1, dt * 8);
+  R.rotation.x = pose === 'lie' ? -Math.PI / 2 : 0;
+  const run = p.fleeT > 0 || p.mode === 'chase';
+  const moving = p.moving || (p.mode === 'chase');
+  p.walkAmp = ease(p.walkAmp, moving ? (run ? 1.05 : 0.6) : 0, 10, dt);
+  if (moving) p.walkT += dt * (run ? 13 : 7.5);
+  const swing = Math.sin(p.walkT) * p.walkAmp;
+  if (pose === 'sit') {          // sitting at a desk, typing
+    p.legL.rotation.set(-Math.PI / 2, 0, 0.05); p.legR.rotation.set(-Math.PI / 2, 0, -0.05);
+    const tap = Math.sin(performance.now() * 0.02 + p.pitch * 9) * 0.06;
+    p.armL.rotation.set(-1.15 + tap, 0, 0.15); p.armR.rotation.set(-1.15 - tap, 0, -0.15);
+    p.upper.rotation.x = 0.1;
+  } else if (pose === 'lie') {   // in bed: arms by their sides, breathing
+    p.legL.rotation.set(0, 0, 0); p.legR.rotation.set(0, 0, 0);
+    p.armL.rotation.set(0, 0, -0.05); p.armR.rotation.set(0, 0, 0.05);
+    p.upper.rotation.x = 0; p.body.scale.y = 1 + Math.sin(performance.now() * 0.0016) * 0.01;
+  } else {
+    p.legL.rotation.set(swing, 0, 0); p.legR.rotation.set(-swing, 0, 0);
+    const talkArm = p.talkT > 0 && !moving ? Math.sin(performance.now() * 0.006) * 0.25 - 0.35 : 0;   // waving their hands while talking
+    const angryArm = p.angryT > 0 && !moving ? -0.9 + Math.sin(performance.now() * 0.012) * 0.3 : 0;  // shaking a fist
+    p.armL.rotation.set(-swing, 0, -0.06); p.armR.rotation.set(angryArm || talkArm || swing, 0, 0.06);
     p.upper.rotation.x = ease(p.upper.rotation.x, run ? 0.18 : 0, 10, dt);
   }
+  if (d < 22) animateFace(p.head, dt, p.scaredT > 0 || p.fleeT > 0, p.talkT > 0,
+    { asleep: pose === 'lie', angry: p.angryT > 0 || p.mode === 'chase', talk: true });
 }
 // you can't walk through cars and people: they push you out of the way
 function pushFromBefore(p, r) {
   for (const c of traffic) {
-    if (p.y > c.y + c.size.top) continue;
+    if (!c.active || p.y > c.y + c.size.top) continue;
     const rx = p.x - c.x, rz = p.z - c.z, f = rx * c.hx + rz * c.hz, s = rx * c.hz - rz * c.hx;
     const ex = c.size.L / 2 + r - Math.abs(f), ez = c.size.W / 2 + r - Math.abs(s);
     if (ex <= 0 || ez <= 0) continue;
     if (ex < ez) { const k = Math.sign(f) || 1; p.x += c.hx * ex * k; p.z += c.hz * ex * k; }
     else { const k = Math.sign(s) || 1; p.x += c.hz * ez * k; p.z -= c.hx * ez * k; }
   }
-  for (const q of people) {
-    if (!q.root.visible || Math.abs(p.y - q.root.position.y) > 1.6) continue;
+  for (const q of [...people, ...police.cops]) {
+    if (!q.root.visible || Math.abs(p.y - q.y) > 1.6 || (q.spot && q.spot.pose === 'lie' && q.mode === 'stay')) continue;
     const dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz), min = r + 0.3;
     if (d < min && d > 0.001) { p.x += dx / d * (min - d); p.z += dz / d * (min - d); }
   }
 }
-// you hit someone: they don't like that, and run away from you
+// you hit someone: they don't like that!
 function hitPerson(fx, fz, reach) {
   const P = player.position;
   let best = null, bestD = 1e9;
-  for (const p of people) {
+  for (const p of [...people, ...police.cops]) {
+    if (!p.root.visible) continue;
     const dx = p.x - P.x, dz = p.z - P.z, d = Math.hypot(dx, dz);
-    if (d > reach + 0.3 || Math.abs(p.root.position.y - P.y) > 2.2) continue;
+    if (d > reach + 0.3 || Math.abs(p.y - P.y) > 2.2) continue;
     if (((dx * fx + dz * fz) / (d || 1) > 0.35 || d < 1.2) && d < bestD) { best = p; bestD = d; }
   }
   if (!best) return false;
-  showMsg('😠 "Hey! Stop that!"', 2500);
-  best.flee = 6; best.wait = 0;
-  if (!best.cross) {   // run AWAY from you
-    const q = ringPos(best);
-    if (q.dx * (best.x - P.x) + q.dz * (best.z - P.z) < 0) best.dir = -best.dir;
+  showMsg('😠 "Hey! Stop that!"', 2000);
+  best.angryT = 4;
+  if (best.role === 'police') {   // hitting a police officer is a REALLY bad idea
+    say(best, "You're under arrest!", 2.5, true);
+    if (!wanted) { wanted = { shop: null, items: [], owed: 500, t: 0, carT: 0, phase: 'foot', lostT: 0, why: 'hit' }; for (const c of police.cops) if (c.active) { c.mode = 'chase'; c.angryT = 99; } }
+    return true;
   }
+  if (best.mode === 'stay' && best.act === 'sleep') { say(best, "Huh?! What?! Who's there?!", 2.5, true); best.scaredT = 3; return true; }
+  if (best.mode === 'stay') {   // at work: they shout at you (and after a few hits they call the police)
+    best.hitN++;
+    say(best, best.hitN >= 3 ? "That's it! I'm calling the police!" : pick(['Ouch! Stop it!', 'Hey! What are you doing?!', 'Get out of my shop!']), 2.5, true);
+    if (best.hitN >= 3 && !wanted) { best.hitN = 0; wanted = { shop: { keeper: null, slots: [], dirty: false }, items: [], owed: 250, t: 0, carT: 3, phase: 'call', lostT: 0, why: 'hit' }; }
+    return true;
+  }
+  if (best.chat) endChat(best);
+  startFlee(best, P);
+  say(best, pick(['OUCH!', 'Hey! Stop that!', 'Help! Help!']), 1.8, true);
   return true;
+}
+// when the game starts: everyone where they should be at this time of day
+function placePeople() {
+  if (!BEFORE) return;
+  const h = clockH();
+  lastH = h;
+  for (const p of people) { p.chat = null; p.cross = null; p.fleeT = 0; placeNow(p, h); }
+  for (const sh of shops) sh.keeper = people.find(p => p.job && p.job.shop === sh) || null;
+  restock();
+}
+function beforeRestart() {   // starting again: nobody is chasing you, and everyone goes back to where they should be
+  cart.shop = null; cart.owed = 0; cart.items = []; showCart();
+  wanted = null;
+  for (const c of police.cops) { c.active = false; c.root.visible = false; if (c.bubble) c.bubble.visible = false; }
+  const pc = police.car; pc.active = false; pc.mesh.visible = false; pc.x = pc.z = 9999;
+  for (const [k, v] of crossingUsedBy) if (v === pc) crossingUsedBy.delete(k);
+  placePeople();
 }
 
 restart(true); // place the player (and, if this is a brand new world, the first zombies and the loot)
