@@ -84,12 +84,28 @@
     border: 2px solid #4a6a4a; background: #1e2a1e; color: #fff; text-align: center; }
   #nameBox:focus { outline: none; border-color: #8fdc5a; }
   #mpNote { color: #8fdc5a; font-weight: bold; }
+  /* the two games: before the outbreak, and the zombie apocalypse */
+  #modeBar { display: flex; gap: 10px; margin-bottom: 14px; cursor: default; }
+  #modeBar button { font-size: 18px; font-weight: bold; padding: 8px 18px; border-radius: 10px; border: 3px solid transparent;
+    background: rgba(0,0,0,0.55); color: #ddd; cursor: pointer; font-family: inherit; }
+  #modeBar button:hover { filter: brightness(1.3); }
+  #modeBar button.on { border-color: #8fdc5a; background: #2a4a2a; color: #fff; }
+  #modeBar button[data-mode="before"].on { border-color: #7ac8ff; background: #1e3a5a; }
+  body.before .zOnly, body:not(.before) .bOnly { display: none !important; }
+  body.before .overlay h1 { color: #7ac8ff; text-shadow: 4px 4px 0 #10243a; }
+  body.before .overlay .click { background: #7ac8ff; color: #10243a; }
+  body.before #start { background: rgba(10, 20, 35, 0.7); }
   #hurt { position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0; box-shadow: inset 0 0 160px 60px rgba(200, 0, 0, 0.85); }
 </style>
 </head>
 <body>
 <div id="start" class="overlay">
-  <h1 class="intro">ZOMBIE SURVIVAL</h1>
+  <div id="modeBar">
+    <button data-mode="before" title="The city before the zombies came: cars, people, no zombies">🏙️ Before the Outbreak</button>
+    <button data-mode="apocalypse" title="The zombie apocalypse">🧟 Apocalypse</button>
+  </div>
+  <h1 class="intro zOnly">ZOMBIE SURVIVAL</h1>
+  <h1 class="intro bOnly">BEFORE THE OUTBREAK</h1>
   <h1 class="pauseOnly">GAME PAUSED</h1>
   <p id="mpNote" style="display:none"></p>
   <p class="pauseOnly">Your mouse is free. Click anywhere to jump back in!</p>
@@ -97,13 +113,16 @@
     <p>Move: <span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span>
        &nbsp; Run: <span class="key">Shift</span> or double-tap <span class="key">W</span> &nbsp; Jump: <span class="key">Space</span></p>
     <p>Stray cats, mice and crows run away from you, so sneak to get close!</p>
-    <p style="color:#ff9a8a">Your health does NOT come back by itself, and supplies are rare: search shops and houses for food, medicine and weapons!</p>
+    <p class="bOnly" style="color:#7ac8ff">The city before the zombies came! Cars drive around, people walk the streets and nothing is broken yet.
+       Watch out when you cross the road: the cars stop for you, but they'll honk! 🚗</p>
+    <p class="zOnly" style="color:#ff9a8a">Your health does NOT come back by itself, and supplies are rare: search shops and houses for food, medicine and weapons!</p>
     <p>Sneak: hold <span class="key">C</span> (zombies notice you less) &nbsp; Eat: hold food and left click</p>
     <p>Look around: move the mouse &nbsp; Attack / eat: <span class="key">Left click</span></p>
     <p>Hotbar: <span class="key">1</span>–<span class="key">9</span> or mouse wheel &nbsp; Walk over glowing items to pick them up</p>
     <p>Drop item: <span class="key">Q</span> &nbsp; Walk into buildings through their doors to find loot!</p>
     <p>Take the stairs up to higher floors (small buildings go all the way to the roof!). The world is big: explore the countryside all the way out to the mountains!</p>
-    <p>10 minutes of day, then 10 minutes of night. At night zombies are faster and there are more of them!</p>
+    <p class="zOnly">10 minutes of day, then 10 minutes of night. At night zombies are faster and there are more of them!</p>
+    <p class="bOnly">10 minutes of day, then 10 minutes of night.</p>
     <p>Jump on cars, crates, barrels and rocks to escape!</p>
     <p>Change view: <span class="key">F5</span> or <span class="key">V</span> &nbsp; Graphics fancy/fast: <span class="key">G</span> &nbsp; Sound on/off: <span class="key">M</span></p>
     <p>Get your mouse back: <span class="key">Esc</span> &nbsp; Back in the game: click</p>
@@ -111,7 +130,8 @@
        <b>□</b> drop, <b>△</b> view, <b>L1/R1</b> hotbar, <b>Options</b> pause. Press <b>✕</b> to play!</p>
     <p id="padNote" style="display:none;color:#ffdf5a">🎮 Controllers only work when the game is opened from an <b>https://</b> address
        (like the GitHub link) or straight from the file. On this address the browser hides them.</p>
-    <p style="color:#ffdf5a">Survive as long as you can! More zombies come the longer you last…</p>
+    <p class="zOnly" style="color:#ffdf5a">Survive as long as you can! More zombies come the longer you last…</p>
+    <p class="bOnly" style="color:#ffdf5a">Explore the city while it's still safe… for now.</p>
   </div>
   <div class="click">CLICK TO PLAY</div>
   <div id="custom">
@@ -133,7 +153,7 @@
   <p id="goStats"></p>
   <div class="click">CLICK TO TRY AGAIN</div>
 </div>
-<div id="hud"><span id="clock">☀️ 6:00</span><span id="time">⏱ 0:00</span><span id="kills">🧟 Defeated: 0</span><span id="players" style="display:none"></span></div>
+<div id="hud"><span id="clock">☀️ 6:00</span><span id="time">⏱ 0:00</span><span id="kills" class="zOnly">🧟 Defeated: 0</span><span id="players" style="display:none"></span></div>
 <div id="msg"></div>
 <div id="itemName"></div>
 <div id="hotbar"></div>
@@ -155,6 +175,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+// Which game? The normal one (the zombie apocalypse), or the city BEFORE the outbreak:
+// no zombies yet, nothing broken, cars driving around and people walking the streets. (?before in the address)
+const BEFORE = new URLSearchParams(location.search).has('before');
+if (BEFORE) { document.body.classList.add('before'); document.title = 'Before the Outbreak'; }
+
 // =====================================================================
 //  MULTIPLAYER, part 1: find the other players (before the city gets built)
 // =====================================================================
@@ -162,10 +187,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // everyone playing. The first player in is the "host": their computer moves the zombies and decides
 // where the loot is, and everyone else's computer follows along.
 // No relay (GitHub, opened from a file, or ?solo in the address): you just play on your own.
+// (Before the outbreak is always just you, for now.)
 const MP = await (async () => {
   const solo = { on: false };
   const q = new URLSearchParams(location.search);
-  if (q.has('solo') || !/^https?:$/.test(location.protocol) || location.hostname.endsWith('github.io')) return solo;
+  if (q.has('solo') || BEFORE || !/^https?:$/.test(location.protocol) || location.hostname.endsWith('github.io')) return solo;
   const url = q.get('server') || (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
   return new Promise(resolve => {
     let ws, done = false;
@@ -245,11 +271,12 @@ THREE.ShaderChunk.fog_vertex = THREE.ShaderChunk.fog_vertex.replace('vFogDepth =
         #endif
         float up = clamp( vDetailNrm.y, 0.0, 1.0 );
         float grit = near > 0.01 ? dHash( floor( wp * 45.0 ) ) - 0.5 : 0.0;           // gritty speckles, like sand in concrete
-        diffuseColor.rgb *= 1.0 + k * ( ( fine * 0.38 + grit * 0.14 ) * near + mid * 0.34 ) + big * 0.3;
+        float wear = ${BEFORE ? '0.35' : '1.0'};                    // before the outbreak everything is clean and new
+        diffuseColor.rgb *= 1.0 + k * ( ( fine * 0.38 + grit * 0.14 ) * near + mid * 0.34 * wear ) + big * 0.3 * wear;
         // dirt and dust: a bit browner in the stains, and dusty on surfaces that face up
         vec3 dirt = diffuseColor.rgb * vec3( 1.06, 0.97, 0.86 );
-        diffuseColor.rgb = mix( diffuseColor.rgb, dirt, k * smoothstep( 0.0, 0.3, mid + big * 0.5 ) * 0.9 );
-        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.55, 0.5, 0.42 ) * dot( diffuseColor.rgb, vec3( 0.4 ) ) * 1.6, k * up * smoothstep( 0.1, 0.4, big + mid ) * 0.18 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, dirt, k * wear * smoothstep( 0.0, 0.3, mid + big * 0.5 ) * 0.9 );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.55, 0.5, 0.42 ) * dot( diffuseColor.rgb, vec3( 0.4 ) ) * 1.6, k * wear * up * smoothstep( 0.1, 0.4, big + mid ) * 0.18 );
       }`);
 }
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -437,7 +464,7 @@ function groundAt(x, z) {
       col.lerp(dirt, (1 - smooth(4.5, 8, roadDist(wrapC(x), wrapC(z)))) * 0.75); // dirt by the roads
       // the city ground is old concrete with weeds poking through
       const city = 1 - smooth(CITY - 2, CITY + 10, cheb(wrapC(x), wrapC(z)));
-      col.lerp(concrete.clone().lerp(weeds, smooth(0.3, 0.9, Math.sin(x * 0.21) * Math.sin(z * 0.17)) * 0.6), city * 0.9);
+      col.lerp(concrete.clone().lerp(weeds, smooth(0.3, 0.9, Math.sin(x * 0.21) * Math.sin(z * 0.17)) * (BEFORE ? 0 : 0.6)), city * 0.9);
       // the mountains: grey rock, with snow on the tops
       const mt = mountainAt(x, z);
       col.lerp(rock, smooth(0.12, 0.45, mt + 0.05 * n) * 0.9);
@@ -467,7 +494,7 @@ function groundAt(x, z) {
   const g = c.getContext('2d');
   g.fillStyle = '#4a4a49'; g.fillRect(0, 0, W, H);
   // old patches where the road was fixed (a slightly different grey)
-  for (let i = 0; i < 6; i++) { const v = rand(50, 75); g.fillStyle = `rgb(${v},${v},${v - 2})`; g.fillRect(rand(0, W - 120), rand(20, H - 80), rand(60, 200), rand(30, 70)); }
+  for (let i = 0; i < (BEFORE ? 2 : 6); i++) { const v = rand(50, 75); g.fillStyle = `rgb(${v},${v},${v - 2})`; g.fillRect(rand(0, W - 120), rand(20, H - 80), rand(60, 200), rand(30, 70)); }
   // the stones in the asphalt: lots of tiny light and dark dots
   for (let i = 0; i < 40000; i++) { const v = 35 + Math.random() * 75; g.fillStyle = `rgb(${v},${v},${v - 2})`; g.fillRect(Math.random() * W, Math.random() * H, rand(1, 2.4), rand(1, 2.4)); }
   for (let i = 0; i < 1500; i++) { const v = 120 + Math.random() * 60; g.fillStyle = `rgba(${v},${v},${v},0.6)`; g.fillRect(Math.random() * W, Math.random() * H, 1.5, 1.5); }
@@ -475,26 +502,27 @@ function groundAt(x, z) {
   for (const y of [52, 86, 170, 204]) { const gr = g.createLinearGradient(0, y - 14, 0, y + 14); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(10,10,12,0.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, y - 14, W, 28); }
   for (let i = 0; i < 14; i++) { g.fillStyle = `rgba(15,12,10,${rand(0.2, 0.45)})`; g.beginPath(); g.ellipse(rand(0, W), pick([69, 187]) + rand(-6, 6), rand(6, 22), rand(4, 10), rand(0, 3), 0, 7); g.fill(); }
   // faded painted lines (worn away in places)
-  const paint = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); g.fillStyle = 'rgba(74,74,73,0.55)'; for (let k = 0; k < w * h / 25; k++) g.fillRect(x + rand(0, w), y + rand(0, h), rand(2, 5), rand(1, 3)); };
-  for (let x = 0; x < W; x += 128) if (Math.random() > 0.2) paint('rgba(214,172,44,0.8)', x + 20, 122, 68, 12);
-  paint('rgba(225,225,220,0.5)', 0, 16, W, 6); paint('rgba(225,225,220,0.5)', 0, H - 22, W, 6);
-  // cracks: long ones with little branches, and a web of small ones
+  const paint = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); if (BEFORE) return; g.fillStyle = 'rgba(74,74,73,0.55)'; for (let k = 0; k < w * h / 25; k++) g.fillRect(x + rand(0, w), y + rand(0, h), rand(2, 5), rand(1, 3)); };
+  for (let x = 0; x < W; x += 128) if (BEFORE || Math.random() > 0.2) paint(BEFORE ? 'rgba(232,186,40,0.95)' : 'rgba(214,172,44,0.8)', x + 20, 122, 68, 12);
+  const edge = BEFORE ? 'rgba(235,235,230,0.85)' : 'rgba(225,225,220,0.5)';
+  paint(edge, 0, 16, W, 6); paint(edge, 0, H - 22, W, 6);
+  // cracks: long ones with little branches, and a web of small ones (a new road has none)
   g.strokeStyle = '#1a1a1a';
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < (BEFORE ? 0 : 40); i++) {
     g.lineWidth = rand(1, 3); g.beginPath();
     let x = Math.random() * W, y = Math.random() * H; g.moveTo(x, y);
     for (let j = 0; j < 8; j++) { x += rand(-30, 30); y += rand(-18, 18); g.lineTo(x, y); if (Math.random() < 0.3) { g.lineTo(x + rand(-15, 15), y + rand(-15, 15)); g.moveTo(x, y); } }
     g.stroke();
   }
   // potholes with a broken rim, and grass and weeds growing out of the cracks at the edges
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < (BEFORE ? 0 : 10); i++) {
     const x = rand(0, W), y = rand(40, H - 40), a = rand(8, 26), b = rand(6, 14);
     g.fillStyle = 'rgba(95,95,92,0.7)'; g.beginPath(); g.ellipse(x, y, a + 4, b + 3, 0, 0, 7); g.fill();
     g.fillStyle = '#1c1c1b'; g.beginPath(); g.ellipse(x, y, a, b, 0, 0, 7); g.fill();
     g.fillStyle = 'rgba(90,70,50,0.6)'; g.beginPath(); g.ellipse(x + 2, y + 2, a * 0.6, b * 0.5, 0, 0, 7); g.fill();   // dirt at the bottom
   }
   g.lineWidth = 1.5;
-  for (let i = 0; i < 260; i++) { const x = rand(0, W), y = Math.random() < 0.5 ? rand(0, 22) : rand(H - 22, H), l = rand(3, 9); g.strokeStyle = `rgba(${rand(60, 100)},${rand(110, 160)},${rand(40, 60)},0.85)`; g.beginPath(); g.moveTo(x, y); g.lineTo(x + rand(-3, 3), y - l); g.stroke(); }
+  for (let i = 0; i < (BEFORE ? 0 : 260); i++) { const x = rand(0, W), y = Math.random() < 0.5 ? rand(0, 22) : rand(H - 22, H), l = rand(3, 9); g.strokeStyle = `rgba(${rand(60, 100)},${rand(110, 160)},${rand(40, 60)},0.85)`; g.beginPath(); g.moveTo(x, y); g.lineTo(x + rand(-3, 3), y - l); g.stroke(); }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping; tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -540,7 +568,7 @@ const crossMat = (() => {
   for (let i = 0; i < 5; i++) { g.strokeStyle = `rgba(10,10,12,${rand(0.08, 0.16)})`; g.beginPath(); g.arc(pick([0, S]), pick([0, S]), rand(S * 0.4, S * 0.75), 0, 7); g.stroke(); }
   for (let i = 0; i < 6; i++) { g.fillStyle = `rgba(15,12,10,${rand(0.2, 0.4)})`; g.beginPath(); g.ellipse(rand(0, S), rand(0, S), rand(8, 24), rand(5, 12), rand(0, 3), 0, 7); g.fill(); }
   g.strokeStyle = '#1a1a1a';
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < (BEFORE ? 0 : 18); i++) {
     g.lineWidth = rand(1, 3); g.beginPath();
     let x = Math.random() * S, y = Math.random() * S; g.moveTo(x, y);
     for (let j = 0; j < 8; j++) { x += rand(-30, 30); y += rand(-30, 30); g.lineTo(x, y); }
@@ -693,6 +721,20 @@ function findSpot(r, { range = 2 * (EDGE - 12) } = {}) {
   }
   return null;
 }
+// before the outbreak: a parking spot along the curb, facing the way the traffic goes (cars drive on the right)
+function curbSpot() {
+  for (let t = 0; t < 100; t++) {
+    const r = pick(ROADS), along = rand(-CITY + 8, CITY - 8), side = pick([-1, 1]) * 3.25;
+    if (ROADS.some(q => Math.abs(along - q) < 10)) continue;   // not near a crossing
+    const alongX = Math.random() < 0.5;
+    const x = alongX ? along : r + side, z = alongX ? r + side : along;
+    if (occupied.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 3)) continue;
+    occupied.push({ x, z, r: 3 });
+    // (car models point along +x; on the +z side of an x-road traffic goes +x, on the -x side of a z-road it goes +z)
+    return [x, z, alongX ? (side > 0 ? 0 : Math.PI) : (side < 0 ? -Math.PI / 2 : Math.PI / 2)];
+  }
+  return null;
+}
 // a random spot on a city street (for crashed cars), away from crossings
 function streetSpot() {
   for (let t = 0; t < 100; t++) {
@@ -727,6 +769,7 @@ function addTree(x, z) {
   obstacles.push({ x, z, r: 0.6 * s });
 }
 function addDeadTree(x, z) {
+  if (BEFORE) return addTree(x, z);   // still alive before the outbreak
   const tree = new THREE.Group(), wood = M(0x5a4a3a);
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.4, 5, 6), wood); trunk.position.y = 2.5;
   trunk.castShadow = true; tree.add(trunk);
@@ -777,6 +820,7 @@ function addHouse(x, z, faceRot) {
   const fh = base - lo + 0.8;
   box(W + 0.3, fh, D + 0.3, 0x6e6a62, 0, -fh / 2 + 0.02, 0, g);
   box(W, 0.06, D, 0x5a4a3a, 0, 0.03, 0, g);
+  if (BEFORE) return homeBeforeOutbreak(g, x, z, rot, base, W, D, T, wallColors);
   // walls made of pieces with random heights, so they look smashed
   function wallPiece(px, pz, w, d, isGap) {
     if (isGap) return;
@@ -834,6 +878,70 @@ function addHouse(x, z, faceRot) {
   floors.push({ x, z, hw: W / 2 + 0.15, hd: D / 2 + 0.15, rot, y: base });
   return true;
 }
+// --- The same little house, before the outbreak: whole walls with windows, a pointed roof, a front door ---
+function homeBeforeOutbreak(g, x, z, rot, base, W, D, T, wallColors) {
+  const H = 3, wc = wallColors[0], trim = 0xe8e4da, glassC = 0x5a7a90, c = Math.cos(rot), s = Math.sin(rot);
+  const roofC = pick([0x6a3a2a, 0x3a3a40, 0x4a5a6a, 0x7a4a2a]);
+  // one metre of wall: solid, a window (wall under and over a pane of glass), or the doorway
+  function wallPiece(px, pz, w, d, kind) {
+    if (kind === 'door') { box(w, H - 2.3, d, wc, px, 2.3 + (H - 2.3) / 2, pz, g); return; }
+    if (kind === 'win') {
+      box(w, 1, d, wc, px, 0.5, pz, g); box(w, 0.8, d, wc, px, H - 0.4, pz, g);
+      const along = w > d;   // is this wall along x (front/back) or along z (the sides)?
+      box(along ? w : w * 0.3, 1.2, along ? d * 0.3 : d, glassC, px, 1.6, pz, g);                    // the glass
+      box(along ? w : w + 0.12, 0.08, along ? d + 0.12 : d, trim, px, 1.02, pz, g);                  // window sill
+      return;
+    }
+    box(w, H, d, wc, px, H / 2, pz, g);
+  }
+  for (let i = 0; i < 8; i++) {
+    const px = -W / 2 + 0.5 + i;
+    wallPiece(px, -D / 2, 1, T, i === 1 || i === 2 || i === 5 || i === 6 ? 'win' : 'wall');                   // back wall
+    wallPiece(px, D / 2, 1, T, i === 3 || i === 4 ? 'door' : i === 1 || i === 6 ? 'win' : 'wall');           // front wall
+  }
+  for (let i = 0; i < 6; i++) {
+    const pz = -D / 2 + 0.5 + i, k = i === 2 || i === 3 ? 'win' : 'wall';
+    wallPiece(-W / 2, pz, T, 1, k); wallPiece(W / 2, pz, T, 1, k);
+  }
+  // corners and a stripe of trim along the top of the walls
+  for (const [cx, cz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(T + 0.06, H, T + 0.06, trim, cx * W / 2, H / 2, cz * D / 2, g);
+  box(W + 0.1, 0.15, T + 0.1, trim, 0, H - 0.07, -D / 2, g); box(W + 0.1, 0.15, T + 0.1, trim, 0, H - 0.07, D / 2, g);
+  // the front door, standing open (so you can walk in), and a little lamp over it
+  const hinge = new THREE.Group(); hinge.position.set(-1, 0, D / 2 - 0.1); hinge.rotation.y = -1.5; g.add(hinge);
+  box(1.95, 2.25, 0.08, pick([0x8a2a2a, 0x2a4a6a, 0x3a5a3a, 0x5a3a22]), 0.98, 1.13, 0, hinge);
+  box(0.12, 0.12, 0.08, 0xd8c890, 0.12, 1.1, 0.06, hinge);   // door knob
+  box(0.25, 0.25, 0.2, 0xf0e8c0, 0, 2.55, D / 2 + 0.2, g);
+  // the ceiling inside, and a pointed roof on top with the gable ends filled in
+  const ceil = new THREE.Mesh(new THREE.BoxGeometry(W - 2 * T, 0.2, D - 2 * T), ceilingMat); ceil.position.set(0, H - 0.1, 0); g.add(ceil);
+  box(W - 2 * T, 0.06, D - 2 * T, 0x5a4a3a, 0, H + 0.03, 0, g);
+  const rise = 1.7, half = D / 2 + 0.35, slope = Math.atan2(rise, half), len = Math.hypot(rise, half);
+  for (const sd of [-1, 1]) {
+    const r = box(W + 0.6, 0.16, len + 0.1, roofC, 0, H + rise / 2 + 0.1, sd * half / 2, g);
+    r.rotation.x = sd * slope;
+  }
+  const tri = new THREE.Shape([new THREE.Vector2(-D / 2, 0), new THREE.Vector2(D / 2, 0), new THREE.Vector2(0, rise * (D / 2) / half)]);
+  const triGeo = new THREE.ExtrudeGeometry(tri, { depth: T, bevelEnabled: false }).translate(0, 0, -T / 2).rotateY(Math.PI / 2);
+  for (const sx of [-1, 1]) { const gm = new THREE.Mesh(triGeo, M(wc)); gm.position.set(sx * W / 2, H, 0); gm.castShadow = gm.receiveShadow = true; g.add(gm); }
+  box(0.5, 1.4, 0.5, 0x7a4a3a, W / 4, H + 1.2, -0.8, g);   // chimney
+  // the path up to the door, and a mat
+  box(1.6, 0.04, 0.6, 0x6a5a3a, 0, 0.08, D / 2 + 0.4, g);
+  furnish(g, W / 2 - 0.25, D / 2 - 0.25, 1.0, 'HOME', []);
+  scene.add(g);
+  houseSpots.push({ x, z, rot });
+  // solid walls (doorway open in the front), a ceiling you can't jump through, and the roof
+  solid(g, 0, -D / 2, W / 2 + 0.2, T / 2 + 0.05, H + rise);
+  solid(g, -W / 2, 0, T / 2 + 0.05, D / 2, H + rise); solid(g, W / 2, 0, T / 2 + 0.05, D / 2, H + rise);
+  solid(g, -2.5, D / 2, 1.5 + 0.2, T / 2 + 0.05, H + rise); solid(g, 2.5, D / 2, 1.5 + 0.2, T / 2 + 0.05, H + rise);
+  solid(g, 0, D / 2, 1.0, T / 2 + 0.05, H).base = base + 2.3;   // the wall over the door
+  solid(g, 0, 0, W / 2 - T, D / 2 - T, H).ceil = true;
+  floors.push({ x, z, hw: W / 2 + 0.15, hd: D / 2 + 0.15, rot, y: base });
+  // a "room", so the camera stays inside when you go in (like in the city buildings)
+  const at = (lx, lz) => ({ x: x + lx * c + lz * s, z: z - lx * s + lz * c });
+  rooms.push({ kind: 'HOME', x, z, rot, hw: W / 2 - T, hd: D / 2 - T, door: 1, reach: Math.hypot(W, D) / 2,
+               doorIn: at(0, D / 2 - 1.4), doorOut: at(0, D / 2 + 1.6), roof: base + H + rise, edge: D / 2,
+               top: base + H, roofAccess: false, levels: [base], flights: [] });
+  return true;
+}
 
 // --- Wrecked cars ---
 // Each kind of car has a side shape (seen from the side, front of the car is +x):
@@ -874,19 +982,20 @@ function bar(parent, color, [ax, ay], [bx, by], z, t = 0.07, d = 0.06) {
   m.rotation.z = Math.atan2(by - ay, bx - ax);
   return m;
 }
-function addCar(x, z, rot, type) {
+// (before the outbreak, cars are clean and whole. moving = a car that drives around: returns it instead of parking it)
+function addCar(x, z, rot, type, moving = false) {
   const T = CAR_TYPES[type || pick(['sedan', 'sedan', 'sedan', 'hatch', 'hatch', 'suv', 'suv', 'pickup', 'van'])];
   const g = new THREE.Group(), car = new THREE.Group(), inner = new THREE.Group();
   g.add(car); car.add(inner);
   const taxi = T === CAR_TYPES.sedan && Math.random() < 0.12;
-  // old dusty paint
-  const paint = new THREE.Color(taxi ? 0xd8a820 : pick(CAR_PAINT)).lerp(new THREE.Color(0x8a7d6a), rand(0.08, 0.22)).getHex();
+  // old dusty paint (shiny and new before the outbreak)
+  const paint = new THREE.Color(taxi ? 0xd8a820 : pick(CAR_PAINT)).lerp(new THREE.Color(0x8a7d6a), BEFORE ? rand(0, 0.04) : rand(0.08, 0.22)).getHex();
   const dark = shade(paint, 0.55), trim = 0x1e1f21, chrome = 0x9a9ea2, rust = pick([0x7a4a2a, 0x6a3a22]);
   const L = T.L, W = T.W, hw = W / 2;
   const add = (geo, col) => { const m = new THREE.Mesh(geo, M(col)); m.castShadow = m.receiveShadow = true; inner.add(m); return m; };
   // ---- the body and the windows ----
   add(carShape(T.body, W - 0.08, 0.04), paint);
-  const smashed = Math.random() < 0.45;
+  const smashed = !BEFORE && Math.random() < 0.45;
   add(carShape(T.glass, T.sideGlass ? W + 0.02 : W - 0.22, 0.02), smashed ? 0x0e1216 : 0x2a3844);
   const gl = T.glass, top = gl[1][1];
   if (T.roof) box(gl[1][0] - gl[2][0] + 0.12, 0.07, W - 0.18, paint, (gl[1][0] + gl[2][0]) / 2, top + 0.02, 0, inner);   // roof
@@ -912,7 +1021,7 @@ function addCar(x, z, rot, type) {
   box(0.03, 0.18, W * 0.45, 0x141516, fx + 0.03, fy + 0.34, 0, inner);                  // grille
   box(0.03, 0.12, 0.42, 0xecebe2, fx + 0.03, fy + 0.12, 0, inner); box(0.03, 0.12, 0.42, 0xecebe2, bx0 - 0.03, fy + 0.12, 0, inner);   // number plates
   for (const s of [-1, 1]) {
-    const broken = Math.random() < 0.3;
+    const broken = !BEFORE && Math.random() < 0.3;
     box(0.04, 0.12, 0.3, broken ? 0x2a2a28 : 0xdedcc8, fx + 0.02, fy + 0.38, s * (hw - 0.27), inner);   // headlights
     box(0.04, 0.06, 0.12, 0xd08a2a, fx + 0.02, fy + 0.38, s * (hw - 0.05), inner);                       // blinkers
     const van = T === CAR_TYPES.van;
@@ -924,10 +1033,12 @@ function addCar(x, z, rot, type) {
   }
   if (taxi) { box(0.5, 0.18, 0.3, 0xf0e8c0, (gl[1][0] + gl[2][0]) / 2, top + 0.15, 0, inner); for (const s of [-1, 1]) box(0.6, 0.06, 0.02, 0x222222, -0.1, 0.75, s * (hw + 0.02), inner); }
   // ---- it's been sitting here a long time: rust, dents, dead leaves ----
+  if (!BEFORE) {
   for (let i = 0; i < 5; i++) { const s = pick([-1, 1]); box(rand(0.25, 0.7), rand(0.15, 0.35), 0.02, rust, rand(-L / 2 + 0.5, L / 2 - 0.5), rand(fy + 0.2, gl[0][1] - 0.15), s * (hw + 0.015), inner); }
   { const P = T.body[2], Q = gl[0];   // rust on the hood, lying on its slope
     if (Math.random() < 0.6) box(rand(0.4, 0.8), 0.02, rand(0.4, 0.9), rust, (P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2 + 0.05, rand(-0.3, 0.3), inner).rotation.z = Math.atan2(Q[1] - P[1], Q[0] - P[0]) + Math.PI; }
   if (T.roof) for (let i = 0; i < 4; i++) box(rand(0.1, 0.25), 0.02, rand(0.1, 0.25), pick([0x6a4a22, 0x8a6a2a, 0x5a5a2a]), rand(gl[2][0] + 0.1, gl[1][0] - 0.1), top + 0.065, rand(-hw + 0.3, hw - 0.3), inner).rotation.y = rand(0, 3);
+  }
   // ---- wheels: tyre, metal rim, and the dark arch above it. Some are flat, some are gone ----
   const tyreGeo = new THREE.CylinderGeometry(T.r, T.r, 0.24, 14), rimGeo = new THREE.CylinderGeometry(T.r * 0.55, T.r * 0.55, 0.26, 10), archGeo = new THREE.CylinderGeometry(T.r + 0.07, T.r + 0.07, W + 0.02, 14);
   let pitch = 0, roll = 0, drop = 0;
@@ -935,11 +1046,11 @@ function addCar(x, z, rot, type) {
     const arch = add(archGeo, 0x111213); arch.rotation.x = Math.PI / 2; arch.position.set(wx, T.r, 0);
     for (const s of [-1, 1]) {
       const wz = s * (hw - 0.08);
-      if (Math.random() < 0.12) {   // wheel missing: the car leans down on that corner
+      if (!BEFORE && Math.random() < 0.12) {   // wheel missing: the car leans down on that corner
         pitch -= Math.sign(wx) * 0.05; roll += s * 0.06; drop += 0.04;
         const hub = add(rimGeo, 0x5a4a3a); hub.rotation.x = Math.PI / 2; hub.position.set(wx, T.r * 0.55, wz); continue;
       }
-      const flat = Math.random() < 0.25;
+      const flat = !BEFORE && Math.random() < 0.25;
       const tyre = add(tyreGeo, 0x161616); tyre.rotation.x = Math.PI / 2; tyre.position.set(wx, T.r * (flat ? 0.85 : 1), wz);
       if (flat) { tyre.scale.set(1.08, 1, 0.8); pitch -= Math.sign(wx) * 0.015; roll += s * 0.02; drop += 0.01; }
       const rim = add(rimGeo, chrome); rim.rotation.x = Math.PI / 2; rim.position.set(wx, tyre.position.y, wz);
@@ -947,8 +1058,12 @@ function addCar(x, z, rot, type) {
   }
   // ---- how it sits: following the slope of the ground, or flipped on its side ----
   const c = Math.cos(rot), sn = Math.sin(rot), hAt = (lx, lz) => heightAt(x + lx * c + lz * sn, z - lx * sn + lz * c);
-  const flipped = T !== CAR_TYPES.van && Math.random() < 0.1;
+  const flipped = !BEFORE && T !== CAR_TYPES.van && Math.random() < 0.1;
   const H = top + 0.05;
+  if (moving) {   // a driving car: built standing level, the traffic moves it
+    g.userData.size = { L, W, top, belt: gl[0][1] };
+    return g;
+  }
   if (flipped) {
     inner.rotation.x = Math.PI / 2; inner.position.set(0, hw + 0.02, -H / 2);   // lying on its side, roof sideways
     car.rotation.z = Math.atan2(hAt(L / 2, 0) - hAt(-L / 2, 0), L);
@@ -960,7 +1075,8 @@ function addCar(x, z, rot, type) {
   }
   // an open door, or a door that fell off and lies on the ground next to the car
   const ds = pick([-1, 1]);
-  if (!flipped && Math.random() < 0.3) {
+  if (BEFORE) { /* all doors shut */ }
+  else if (!flipped && Math.random() < 0.3) {
     const hinge = new THREE.Group(); hinge.position.set(gl[0][0] + 0.05, 0, ds * (hw + 0.01)); hinge.rotation.y = ds * rand(0.6, 1.1); inner.add(hinge);
     box(1.05, gl[0][1] - fy - 0.1, 0.06, paint, -0.53, (gl[0][1] + fy) / 2 + 0.03, 0, hinge);
     box(1.0, top - gl[0][1] - 0.05, 0.03, 0x2a3844, -0.53, (top + gl[0][1]) / 2, 0, hinge);   // its window
@@ -978,7 +1094,7 @@ function addCar(x, z, rot, type) {
 
 // --- Barrels, crates, tires, planks ---
 function addBarrel(x, z) {
-  const fallen = Math.random() < 0.35;
+  const fallen = !BEFORE && Math.random() < 0.35;
   const b = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 1.1, 12), M(pick([0x8a4b2a, 0x3a5a7a, 0x6a7a3a, 0x9a3a2a])));
   const y = heightAt(x, z);
   if (fallen) { b.rotation.set(0, 0, Math.PI / 2); b.rotation.y = rand(0, 3); b.position.set(x, y + 0.4, z); }
@@ -1002,6 +1118,7 @@ function addCrates(x, z) {
   if (n > 2) solid(g, 0.5, 0, 0.55, 0.55, 2);
 }
 function addJunk(x, z) {
+  if (BEFORE) return;   // nobody has thrown old tyres and planks around yet
   const y = heightAt(x, z);
   if (Math.random() < 0.5) {
     const t = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.15, 6, 12), M(0x1a1a1a));
@@ -1012,6 +1129,7 @@ function addJunk(x, z) {
 }
 // --- Broken street lamps ---
 function addLamp(x, z, tilt = rand(0.15, 0.4), rot = rand(0, 6)) {
+  if (BEFORE) tilt = 0;   // standing up straight
   const g = new THREE.Group(); g.position.set(x, heightAt(x, z), z); g.rotation.y = rot;
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 5, 8), M(0x3a3f44));
   pole.position.y = 2.5; pole.castShadow = true;
@@ -1035,11 +1153,11 @@ function signTexture(text, color) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 function addSign(x, z, text, color = '#8a1010') {
-  const g = new THREE.Group(); g.position.set(x, heightAt(x, z), z); g.rotation.y = rand(0, 6); g.rotation.z = rand(-0.2, 0.2);
+  const g = new THREE.Group(); g.position.set(x, heightAt(x, z), z); g.rotation.y = rand(0, 6); g.rotation.z = rand(-0.2, 0.2) * (BEFORE ? 0 : 1);
   box(0.15, 2.2, 0.15, 0x6b4a2b, 0, 1.1, 0, g);
   const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 0.08),
     [M(0x8b6b4a), M(0x8b6b4a), M(0x8b6b4a), M(0x8b6b4a), new THREE.MeshLambertMaterial({ map: signTexture(text, color) }), M(0x8b6b4a)]);
-  board.position.set(0, 1.9, 0.1); board.rotation.z = rand(-0.15, 0.15); board.castShadow = true; g.add(board);
+  board.position.set(0, 1.9, 0.1); board.rotation.z = rand(-0.15, 0.15) * (BEFORE ? 0 : 1); board.castShadow = true; g.add(board);
   scene.add(g);
   obstacles.push({ x, z, r: 0.2 });
 }
@@ -1047,7 +1165,7 @@ function addSign(x, z, text, color = '#8a1010') {
 function addWaterTower(x, z) {
   const g = new THREE.Group(); g.position.set(x, heightAt(x, z), z);
   const metal = 0x6e7376, rustC = 0x7a4a2a;
-  const top = new THREE.Group(); top.rotation.set(0.06, 0, 0.1); g.add(top); // leaning a bit
+  const top = new THREE.Group(); if (!BEFORE) top.rotation.set(0.06, 0, 0.1); g.add(top); // leaning a bit
   for (const [lx, lz] of [[2.2, 2.2], [-2.2, 2.2], [2.2, -2.2], [-2.2, -2.2]]) {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 9, 8), M(metal));
     leg.position.set(lx, 4.5, lz); leg.castShadow = true; top.add(leg);
@@ -1059,12 +1177,14 @@ function addWaterTower(x, z) {
   }
   const tank = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 3.5, 16), M(0x8a9094)); tank.position.y = 10.7; tank.castShadow = true; top.add(tank);
   const cone = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.6, 16), M(0x5a5f62)); cone.position.y = 13.2; cone.castShadow = true; top.add(cone);
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < (BEFORE ? 0 : 8); i++) {
     const a = rand(0, 6.28), r = box(rand(0.6, 1.4), rand(0.5, 1.5), 0.05, rustC, Math.cos(a) * 3.01, rand(9.5, 12), Math.sin(a) * 3.01, top);
     r.rotation.y = -a + Math.PI / 2;
   }
-  // a fallen ladder
-  const ladder = new THREE.Group(); ladder.position.set(3.5, 0.1, 1); ladder.rotation.set(-Math.PI / 2, 0, 0.4); g.add(ladder);
+  // a fallen ladder (before the outbreak it's still standing against a leg)
+  const ladder = new THREE.Group(); g.add(ladder);
+  if (BEFORE) ladder.position.set(2.2, 0, 2.6);
+  else { ladder.position.set(3.5, 0.1, 1); ladder.rotation.set(-Math.PI / 2, 0, 0.4); }
   box(0.08, 6, 0.08, metal, -0.3, 3, 0, ladder); box(0.08, 6, 0.08, metal, 0.3, 3, 0, ladder);
   for (let y = 0.4; y < 6; y += 0.5) box(0.6, 0.05, 0.05, metal, 0, y, 0, ladder);
   scene.add(g);
@@ -1136,7 +1256,7 @@ function buildingTexture(st) {
       g.fillStyle = 'rgba(150,185,210,0.22)';                                       // sky reflected in the glass
       g.beginPath(); g.moveTo(wx, wy + wh); g.lineTo(wx + ww * 0.45, wy); g.lineTo(wx + ww * 0.75, wy); g.lineTo(wx + ww * 0.3, wy + wh); g.fill();
       if (r < 0.3) { g.fillStyle = 'rgba(200,200,190,0.55)'; for (let k = 0; k < rand(4, 14); k++) g.fillRect(wx, wy + k * 5, ww, 2); }   // blinds
-      if (r > 0.82) { g.fillStyle = '#06080a'; g.beginPath(); g.moveTo(wx + rand(0, ww), wy); for (let k = 0; k < 7; k++) g.lineTo(wx + rand(0, ww), wy + rand(0, wh)); g.fill(); }   // smashed
+      if (!BEFORE && r > 0.82) { g.fillStyle = '#06080a'; g.beginPath(); g.moveTo(wx + rand(0, ww), wy); for (let k = 0; k < 7; k++) g.lineTo(wx + rand(0, ww), wy + rand(0, wh)); g.fill(); }   // smashed
       for (const mx of [0, 62, 124]) both('#9aa4ae', 200, x0 + mx, wy - 4, 4, wh + 8);   // metal frame
       both('#9aa4ae', 200, x0, wy - 4, 128, 4); both('#9aa4ae', 200, x0, wy + wh, 128, 4);
       continue;
@@ -1148,7 +1268,7 @@ function buildingTexture(st) {
     g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(wx - 7, wy + wh + 7, ww + 14, 3);
     // the hole in the wall the window sits in (a bit darker, it goes in)
     both('#1a1a1a', 50, wx, wy, ww, wh);
-    if (r < 0.12) {                                     // boarded up
+    if (!BEFORE && r < 0.12) {                          // boarded up
       both('#4a3420', 90, wx + 3, wy + 3, ww - 6, wh - 6);
       for (let k = 0; k < 4; k++) { const by = wy + 6 + k * 17; both(pick(['#8a6a44', '#7a5c3a', '#96764e']), 200, wx - 4, by, ww + 8, 12); g.fillStyle = '#2a2a2a'; g.fillRect(wx, by + 5, 2, 2); g.fillRect(wx + ww - 2, by + 5, 2, 2); }
       continue;
@@ -1162,7 +1282,7 @@ function buildingTexture(st) {
     else if (inside < 0.65) { g.fillStyle = 'rgba(215,210,195,0.85)'; const n = rand(3, 12); for (let k = 0; k < n; k++) g.fillRect(wx + 5, wy + 6 + k * 5, ww - 10, 3); }
     g.fillStyle = 'rgba(170,200,220,0.2)';
     g.beginPath(); g.moveTo(wx + 5, wy + wh - 5); g.lineTo(wx + ww * 0.5, wy + 5); g.lineTo(wx + ww * 0.75, wy + 5); g.lineTo(wx + ww * 0.3, wy + wh - 5); g.fill();
-    if (r < 0.35) { g.fillStyle = '#07090b'; g.beginPath(); g.moveTo(wx + rand(5, ww - 5), wy + 5); for (let k = 0; k < 6; k++) g.lineTo(wx + rand(5, ww - 5), wy + rand(5, wh - 5)); g.fill(); }   // smashed
+    if (!BEFORE && r < 0.35) { g.fillStyle = '#07090b'; g.beginPath(); g.moveTo(wx + rand(5, ww - 5), wy + 5); for (let k = 0; k < 6; k++) g.lineTo(wx + rand(5, ww - 5), wy + rand(5, wh - 5)); g.fill(); }   // smashed
     // window frame with a cross in the middle
     g.strokeStyle = frameCol; g.lineWidth = 5; g.strokeRect(wx + 2.5, wy + 2.5, ww - 5, wh - 5);
     both(frameCol, 170, wx + ww / 2 - 2, wy + 3, 4, wh - 6); both(frameCol, 170, wx + 3, wy + wh * 0.38, ww - 6, 3);
@@ -1170,12 +1290,12 @@ function buildingTexture(st) {
     if (Math.random() < 0.1) { both('#8a8a86', 180, wx + ww - 30, wy + wh + 10, 26, 18); g.fillStyle = '#5a5a58'; for (let k = 0; k < 5; k++) g.fillRect(wx + ww - 27, wy + wh + 13 + k * 3, 20, 1); }   // air conditioner
   }
   // dirt: rusty streaks running down from the window sills, and from the top
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < (BEFORE ? 6 : 26); i++) {
     const x = rand(0, S), y = rand(0, S), len = rand(40, 160);
-    const gr = g.createLinearGradient(0, y, 0, y + len); gr.addColorStop(0, 'rgba(25,18,12,0.28)'); gr.addColorStop(1, 'rgba(25,18,12,0)');
+    const gr = g.createLinearGradient(0, y, 0, y + len); gr.addColorStop(0, BEFORE ? 'rgba(25,18,12,0.1)' : 'rgba(25,18,12,0.28)'); gr.addColorStop(1, 'rgba(25,18,12,0)');
     g.fillStyle = gr; g.fillRect(x, y, rand(3, 14), len);
   }
-  for (let i = 0; i < 6; i++) { g.fillStyle = `rgba(40,60,30,${rand(0.1, 0.25)})`; g.beginPath(); g.ellipse(rand(0, S), rand(0, S), rand(8, 30), rand(4, 12), 0, 0, 7); g.fill(); }   // moss
+  for (let i = 0; i < (BEFORE ? 0 : 6); i++) { g.fillStyle = `rgba(40,60,30,${rand(0.1, 0.25)})`; g.beginPath(); g.ellipse(rand(0, S), rand(0, S), rand(8, 30), rand(4, 12), 0, 0, 7); g.fill(); }   // moss
   const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; };
   const map = tex(cc); map.colorSpace = THREE.SRGBColorSpace;
   return { map, bump: tex(bc) };
@@ -1224,8 +1344,8 @@ const atlasTex = (() => {
     if (p.tiles) { g.fillStyle = p.tiles; g.fillRect(0, 140, CELL, 108); g.fillStyle = 'rgba(120,120,110,0.5)'; for (let y = 140; y < 248; y += 18) g.fillRect(0, y, CELL, 1); for (let x = 0; x < CELL; x += 18) g.fillRect(x, 140, 1, 108); }
     noise(2500, 0.08);
     // old water stains running down from the ceiling, and paint peeling off
-    for (let k = 0; k < 3; k++) { const x = rand(0, CELL), w = rand(15, 50), gr = g.createLinearGradient(0, 0, 0, rand(40, 140)); gr.addColorStop(0, 'rgba(90,70,40,0.35)'); gr.addColorStop(1, 'rgba(90,70,40,0)'); g.fillStyle = gr; g.fillRect(x, 0, w, 140); }
-    for (let k = 0; k < 4; k++) { g.fillStyle = 'rgba(200,195,180,0.6)'; g.beginPath(); g.ellipse(rand(0, CELL), rand(100, 240), rand(4, 14), rand(3, 9), rand(0, 3), 0, 7); g.fill(); }
+    for (let k = 0; k < (BEFORE ? 0 : 3); k++) { const x = rand(0, CELL), w = rand(15, 50), gr = g.createLinearGradient(0, 0, 0, rand(40, 140)); gr.addColorStop(0, 'rgba(90,70,40,0.35)'); gr.addColorStop(1, 'rgba(90,70,40,0)'); g.fillStyle = gr; g.fillRect(x, 0, w, 140); }
+    for (let k = 0; k < (BEFORE ? 0 : 4); k++) { g.fillStyle = 'rgba(200,195,180,0.6)'; g.beginPath(); g.ellipse(rand(0, CELL), rand(100, 240), rand(4, 14), rand(3, 9), rand(0, 3), 0, 7); g.fill(); }
     // skirting board along the floor
     g.fillStyle = '#4a3626'; g.fillRect(0, 244, CELL, 12); g.fillStyle = 'rgba(255,255,255,0.15)'; g.fillRect(0, 244, CELL, 2);
     // the window, from the inside: frame, sky outside, a sill to put things on
@@ -1233,7 +1353,7 @@ const atlasTex = (() => {
     g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(rx - 6, ry - 6, rw + 12, rh + 12);
     const sky = g.createLinearGradient(0, ry, 0, ry + rh); sky.addColorStop(0, '#d8e6ee'); sky.addColorStop(0.7, '#a8c0cc'); sky.addColorStop(1, '#8aa080');
     g.fillStyle = sky; g.fillRect(rx, ry, rw, rh);
-    g.fillStyle = 'rgba(120,120,100,0.25)'; for (let k = 0; k < 40; k++) g.fillRect(rx + rand(0, rw), ry + rand(0, rh), rand(2, 8), rand(2, 8));   // dirty glass
+    g.fillStyle = 'rgba(120,120,100,0.25)'; for (let k = 0; k < (BEFORE ? 0 : 40); k++) g.fillRect(rx + rand(0, rw), ry + rand(0, rh), rand(2, 8), rand(2, 8));   // dirty glass
     g.strokeStyle = glass ? '#8a949e' : '#ece8de'; g.lineWidth = 8; g.strokeRect(rx, ry, rw, rh);
     g.fillStyle = g.strokeStyle;
     if (glass) { g.fillRect(rx + rw / 2 - 3, ry, 6, rh); }
@@ -1524,7 +1644,7 @@ function addBuilding(x, z, w, d, floors, style, rot, opts = {}) {
     }
   }
   // burn marks
-  if (floors > 1 && Math.random() < 0.35) for (let i = 0; i < 3; i++) box(rand(1.5, 4), rand(2, 4), 0.05, 0x2a2622, rand(-w / 2 + 2, w / 2 - 2), rand(GF + 2, Math.max(GF + 2.5, h - 2)), d / 2 + 0.03, g);
+  if (!BEFORE && floors > 1 && Math.random() < 0.35) for (let i = 0; i < 3; i++) box(rand(1.5, 4), rand(2, 4), 0.05, 0x2a2622, rand(-w / 2 + 2, w / 2 - 2), rand(GF + 2, Math.max(GF + 2.5, h - 2)), d / 2 + 0.03, g);
   if (opts.shop) {
     // shop front: big dark window, an awning and a sign
     const name = shopName;
@@ -1538,20 +1658,20 @@ function addBuilding(x, z, w, d, floors, style, rot, opts = {}) {
     // the awning hangs from a hinge on the wall (so it stays attached, even when it's broken and drooping)
     const hinge = new THREE.Group(); hinge.position.set(0, 3.05, d / 2 + 0.3); g.add(hinge);
     box(w * 0.8, 0.1, 1.8, pick([0xb03a2e, 0x2e7d4a, 0x2a5a9a, 0xc9a227]), 0, 0, 0.9, hinge);
-    hinge.rotation.x = Math.random() < 0.25 ? 0.9 : 0.25;   // some awnings are hanging down, broken
+    hinge.rotation.x = Math.random() < 0.25 && !BEFORE ? 0.9 : 0.25;   // some awnings are hanging down, broken
     const signMat = shopSign(name, pick(['#7a1a1a', '#1a3a6a', '#2a5a2a', '#5a2a6a', '#333']));
     // the sign hangs out in front of the wall (clear of the ledge, the roof edge and the awning) on two metal arms
     const SW = Math.min(w * 0.7, 9), SY = 3.85, SZ = d / 2 + 0.38;
     const sign = new THREE.Mesh(new THREE.BoxGeometry(SW, 0.9, 0.12), [M(0x222222), M(0x222222), M(0x222222), M(0x222222), signMat, M(0x222222)]);
     sign.position.set(0, SY, SZ);
     // some are crooked, but only so much that the low end stays above the awning
-    if (Math.random() < 0.3) sign.rotation.z = pick([-1, 1]) * rand(0.5, 1) * Math.asin(Math.min(0.5, 0.5 / SW));
+    if (Math.random() < 0.3 && !BEFORE) sign.rotation.z = pick([-1, 1]) * rand(0.5, 1) * Math.asin(Math.min(0.5, 0.5 / SW));
     g.add(sign);
     for (const ax of [-SW * 0.35, SW * 0.35]) box(0.07, 0.07, SZ - d / 2, 0x2a2a2a, ax, SY + ax * Math.tan(sign.rotation.z), d / 2 + (SZ - d / 2) / 2 - 0.03, g);
-    for (let k = 0; k < 6; k++) box(rand(0.1, 0.3), 0.03, rand(0.1, 0.3), 0x9ab8c8, rand(-w / 3, w / 3), 0.14, d / 2 + rand(0.4, 2), g); // broken glass
+    for (let k = 0; k < (BEFORE ? 0 : 6); k++) box(rand(0.1, 0.3), 0.03, rand(0.1, 0.3), 0x9ab8c8, rand(-w / 3, w / 3), 0.14, d / 2 + rand(0.4, 2), g); // broken glass
   } else {
     // a broken front door hanging open, a little roof and steps
-    const door = new THREE.Group(); door.position.set(-DOOR, 0, d / 2); door.rotation.y = -rand(1.2, 1.9); g.add(door);
+    const door = new THREE.Group(); door.position.set(-DOOR, 0, d / 2); door.rotation.y = BEFORE ? -Math.PI / 2 : -rand(1.2, 1.9); g.add(door);
     box(DOOR * 2 - 0.1, 2.6, 0.08, 0x3a2a1e, DOOR - 0.05, 1.3, 0.05, door);
     box(DOOR * 2 + 0.8, 0.15, 1.2, dark, 0, 2.95, d / 2 + 0.6, g);
     box(2.6, 0.2, 0.9, 0x8a8a84, 0, 0.1, d / 2 + 0.45, g);
@@ -1648,11 +1768,12 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
   }
   function chair(parent, x, z, r, col = 0x5a3a22) {
     const c = new THREE.Group(); c.position.set(x, 0, z); c.rotation.y = r + rand(-0.3, 0.3); parent.add(c);
-    if (Math.random() < 0.2) { c.rotation.z = Math.PI / 2; c.position.y = 0.25; }   // knocked over
+    if (!BEFORE && Math.random() < 0.2) { c.rotation.z = Math.PI / 2; c.position.y = 0.25; }   // knocked over
     box(0.5, 0.07, 0.5, col, 0, 0.46, 0, c); box(0.5, 0.55, 0.06, col, 0, 0.78, -0.22, c);
     for (const [a, b] of [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]]) box(0.05, 0.44, 0.05, col, a, 0.22, b, c);
   }
   function mess(n, pal) {   // stuff knocked onto the floor
+    if (BEFORE) return;      // (everything is still tidy)
     for (let i = 0; i < n; i++) {
       const x = rand(-iw + 0.5, iw - 0.5), z = rand(-id + 0.5, id - 0.5);
       if (Math.abs(x - doorX) < DOOR + 0.5 && z > id - 2.6) continue;
@@ -1680,7 +1801,7 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
       for (const y of [0.45, 0.95, 1.45]) {
         box(len, 0.05, 0.7, 0x6a6a70, 0, y, 0, s);
         for (let i = 0; i < n; i++) for (const side of [-1, 1]) {
-          if (Math.random() < 0.3) continue;                       // empty: someone took it!
+          if (Math.random() < 0.3 && !BEFORE) continue;            // empty: someone took it!
           const ph = rand(0.18, 0.36);
           box(len / n - 0.1, ph, 0.26, pick(pal), -len / 2 + (i + 0.5) * len / n, y + ph / 2 + 0.02, side * 0.19, s);
         }
@@ -1710,7 +1831,7 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
       const s = piece(x, z, r, 0.8, 0.25, 0.5); if (!s) return;
       box(1.6, 0.5, 0.45, 0x3a2a1e, 0, 0.25, 0, s);
       box(1.3, 0.75, 0.06, 0x111111, 0, 0.95, 0, s); box(0.2, 0.1, 0.2, 0x222222, 0, 0.55, 0, s);
-      if (Math.random() < 0.5) box(0.5, 0.03, 0.065, 0x8a9aa0, rand(-0.3, 0.3), 0.95, 0, s).rotation.z = rand(-1, 1); // cracked screen
+      if (!BEFORE && Math.random() < 0.5) box(0.5, 0.03, 0.065, 0x8a9aa0, rand(-0.3, 0.3), 0.95, 0, s).rotation.z = rand(-1, 1); // cracked screen
     },
     fridge(x, z, r) {
       const s = piece(x, z, r, 0.4, 0.38, 1.9); if (!s) return;
@@ -1741,7 +1862,7 @@ function furnishRoom(g, iw, id, DOOR, kind, placed, doorX) {
       if (Math.random() < 0.5) for (let i = 0; i < 3; i++) box(0.3, 0.01, 0.4, 0xf0f0e8, rand(-0.6, 0.3), 0.79 + i * 0.01, rand(-0.2, 0.2), s).rotation.y = rand(0, 3); // papers
       // office chair
       const c = new THREE.Group(); c.position.set(rand(-0.2, 0.2), 0, 0.75); c.rotation.y = Math.PI + rand(-0.6, 0.6); s.add(c);
-      if (Math.random() < 0.2) { c.rotation.z = Math.PI / 2; c.position.y = 0.3; }
+      if (!BEFORE && Math.random() < 0.2) { c.rotation.z = Math.PI / 2; c.position.y = 0.3; }
       box(0.55, 0.1, 0.55, 0x2a2a2e, 0, 0.5, 0, c); box(0.5, 0.6, 0.08, 0x2a2a2e, 0, 0.85, 0.26, c);
       box(0.06, 0.45, 0.06, 0x7a7a7a, 0, 0.25, 0, c); box(0.6, 0.05, 0.08, 0x3a3a3a, 0, 0.04, 0, c); box(0.08, 0.05, 0.6, 0x3a3a3a, 0, 0.04, 0, c);
     },
@@ -1890,7 +2011,7 @@ function addBench(x, z, rot) {
 }
 function addTrafficLight(x, z) {
   const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rand(0, 6);
-  const lean = new THREE.Group(); lean.rotation.z = Math.random() < 0.4 ? rand(0.2, 0.6) : 0; g.add(lean);
+  const lean = new THREE.Group(); lean.rotation.z = !BEFORE && Math.random() < 0.4 ? rand(0.2, 0.6) : 0; g.add(lean);
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 4.5, 8), M(0x2a2a2a)); pole.position.y = 2.25; lean.add(pole);
   box(0.4, 1.1, 0.35, 0x1e1e1e, 0, 4.6, 0, lean);
   box(0.25, 0.25, 0.05, 0x5a1a1a, 0, 4.95, 0.18, lean); box(0.25, 0.25, 0.05, 0x5a4a1a, 0, 4.6, 0.18, lean); box(0.25, 0.25, 0.05, 0x1a4a2a, 0, 4.25, 0.18, lean);
@@ -2006,16 +2127,16 @@ function buildBlock(cx, cz, type, ruin = false) {
   if (type === 'downtown') {
     Q.forEach((q, i) => addBuilding(q.x, q.z, sizeTo(12.5, 16, 2.5), sizeTo(12.5, 16, 2.5),
       i % 2 === 0 ? Math.floor(rand(8, 14)) : Math.floor(rand(4, 8)), i % 2 === 0 ? 'office' : pick(['concrete', 'beige']), q.rot,
-      { broken: Math.random() < 0.35, shop: i % 2 === 1 }));
+      { broken: Math.random() < 0.35 && !BEFORE, shop: i % 2 === 1 }));
   } else if (type === 'apartments') {
     Q.forEach((q, i) => build(i, q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(10, 15, 2.5), Math.floor(rand(3, 7)), pick(['brick', 'brick', 'beige', 'concrete']), q.rot,
-      { broken: Math.random() < 0.3, fireEscape: true }));
+      { broken: Math.random() < 0.3 && !BEFORE, fireEscape: true }));
   } else if (type === 'shops') {
     Q.forEach((q, i) => build(i, q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(8, 12, 2.5), Math.random() < 0.5 ? 1 : Math.floor(rand(2, 4)), pick(['brick', 'beige', 'concrete']), q.rot,
-      { broken: Math.random() < 0.2, shop: true }));
+      { broken: Math.random() < 0.2 && !BEFORE, shop: true }));
   } else if (type === 'mixed') {
     Q.forEach((q, i) => build(i, q.x, q.z, sizeTo(10, 15, 2.5), sizeTo(10, 14, 2.5), i < 2 ? 1 : Math.floor(rand(3, 6)), pick(['brick', 'beige', 'concrete']), q.rot,
-      { broken: Math.random() < 0.3, shop: i < 2, fireEscape: i >= 2 }));
+      { broken: Math.random() < 0.3 && !BEFORE, shop: i < 2, fireEscape: i >= 2 }));
   } else if (type === 'residential') {
     Q.forEach(q => {
       addHouse(q.x, q.z, q.rot);
@@ -2029,8 +2150,8 @@ function buildBlock(cx, cz, type, ruin = false) {
     box(36, 0.05, 2.5, 0xa89a7a, cx, 0.03, cz, scene); box(2.5, 0.05, 36, 0xa89a7a, cx, 0.03, cz, scene); // paths
     // broken fountain in the middle (you can stand on its edge)
     const ring = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.7, 20), M(0x8a8a84)); ring.position.set(cx, 0.35, cz); scene.add(ring);
-    const water = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 2.9, 0.1, 20), M(0x3a5a3a)); water.position.set(cx, 0.68, cz); scene.add(water);
-    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 2, 10), M(0x8a8a84)); pillar.position.set(cx, 1.4, cz); pillar.rotation.z = 0.2; scene.add(pillar);
+    const water = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 2.9, 0.1, 20), M(BEFORE ? 0x3a7aa8 : 0x3a5a3a)); water.position.set(cx, 0.68, cz); scene.add(water);
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 2, 10), M(0x8a8a84)); pillar.position.set(cx, 1.4, cz); pillar.rotation.z = BEFORE ? 0 : 0.2; scene.add(pillar);
     obstacles.push({ x: cx, z: cz, r: 3.3, top: 0.7 });
     for (let i = 0; i < 10; i++) {
       const tx = cx + rand(-15, 15), tz = cz + rand(-15, 15);
@@ -2080,7 +2201,7 @@ function buildBlock(cx, cz, type, ruin = false) {
   for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
     const cx = (ROADS[i] + ROADS[i + 1]) / 2, cz = (ROADS[j] + ROADS[j + 1]) / 2;
     if (Math.abs(cx) === 25 && Math.abs(cz) === 25) buildBlock(cx, cz, 'downtown');
-    else { buildBlock(cx, cz, k === gasAt ? 'gas' : outer[k], fallen.has(k)); k++; }
+    else { buildBlock(cx, cz, k === gasAt ? 'gas' : outer[k], !BEFORE && fallen.has(k)); k++; }
   }
   // crossings: cracked asphalt in the middle (turned a random way so they don't all look the same),
   // white crosswalk stripes, a stop line for each lane coming in, and a traffic light
@@ -2097,10 +2218,10 @@ function buildBlock(cx, cz, type, ruin = false) {
     }
     if (Math.random() < 0.6) addTrafficLight(rx + pick([-1, 1]) * 5.6, rz + pick([-1, 1]) * 5.6);
   }
-  // crashed cars all over the streets
-  for (let i = 0; i < 34; i++) { const s = streetSpot(); if (s) addCar(...s); }
+  // crashed cars all over the streets (before the outbreak: cars parked neatly along the curb)
+  for (let i = 0; i < 34; i++) { const s = BEFORE ? curbSpot() : streetSpot(); if (s) addCar(...s); }
   // concrete road blocks where the highways leave the city
-  for (const [x, z, r] of [[CITY + 3, -2, Math.PI / 2], [CITY + 5, 2.5, Math.PI / 2 + 0.3], [-CITY - 3, 1, Math.PI / 2], [-2, CITY + 3, 0], [2, -CITY - 4, 0.2]]) addBarrier(x, z, r);
+  if (!BEFORE) for (const [x, z, r] of [[CITY + 3, -2, Math.PI / 2], [CITY + 5, 2.5, Math.PI / 2 + 0.3], [-CITY - 3, 1, Math.PI / 2], [-2, CITY + 3, 0], [2, -CITY - 4, 0.2]]) addBarrier(x, z, r);
 }
 
 // ---------- The countryside around the city ----------
@@ -2108,7 +2229,7 @@ for (const [x, z] of [[150, 140], [-210, 190], [230, -200]]) { occupied.push({ x
 let houses = 0;
 for (let t = 0; t < 300 && houses < 30; t++) { const s = findSpot(8); if (s && addHouse(...s)) houses++; }
 // cars left on the highways, and a few out in the fields
-for (let i = 0; i < 26; i++) {
+for (let i = 0; i < (BEFORE ? 0 : 26); i++) {
   const along = pick([-1, 1]) * rand(CITY + 10, HW_END - 8), side = rand(-2.6, 2.6), onX = Math.random() < 0.5;
   addCar(onX ? along : side, onX ? side : along, (onX ? 0 : Math.PI / 2) + pick([0, Math.PI]) + rand(-0.6, 0.6));
 }
@@ -2116,13 +2237,14 @@ for (let i = 0; i < 26; i++) {
 for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
   const e = HW_END - 1.5, r = sx ? Math.PI / 2 : 0;
   for (const o of [-3, 0, 3]) addBarrier(sx * e + (sz ? o : 0), sz * e + (sx ? o : 0), r);
-  addSign(sx * (e - 3) + (sz ? 6 : 0), sz * (e - 3) + (sx ? 6 : 0), 'ROAD\nCLOSED', '#9a0a0a');
+  addSign(sx * (e - 3) + (sz ? 6 : 0), sz * (e - 3) + (sx ? 6 : 0), BEFORE ? 'DEAD\nEND' : 'ROAD\nCLOSED', '#9a0a0a');
 }
-for (let i = 0; i < 18; i++) { const s = findSpot(3); if (s) addCar(...s, rand(0, 6.28)); }
-for (let i = 0; i < 90; i++) { const s = findSpot(0.8); if (s) addBarrel(...s); }
+for (let i = 0; i < (BEFORE ? 0 : 18); i++) { const s = findSpot(3); if (s) addCar(...s, rand(0, 6.28)); }
+for (let i = 0; i < (BEFORE ? 25 : 90); i++) { const s = findSpot(0.8); if (s) addBarrel(...s); }
 for (let i = 0; i < 60; i++) { const s = findSpot(1.5); if (s) addCrates(...s); }
 for (let i = 0; i < 150; i++) { const s = findSpot(0.5); if (s) addJunk(...s); }
-const SIGNS = [['DANGER!\nZOMBIES', '#9a0a0a'], ['KEEP OUT', '#9a0a0a'], ['SAFE ZONE\n2 KM →', '#1a4a1a'], ['HELP', '#9a0a0a'], ['NO ENTRY', '#9a0a0a'], ['CITY\nCLOSED', '#222'], ['← CITY', '#222'], ['TURN BACK', '#9a0a0a'],
+const SIGNS = BEFORE ? [['WELCOME!', '#1a4a1a'], ['FARM FRESH\nEGGS', '#6a3a1a'], ['CITY →', '#222'], ['← CITY', '#222'], ['PICK YOUR OWN\nAPPLES', '#9a0a0a'],
+  ['FARM\nFOR SALE', '#1a4a1a'], ['DRIVE\nSLOWLY', '#9a0a0a'], ['MOUNTAIN\nTRAIL', '#1a4a1a'], ['HONEY\n4 SALE', '#8a6a0a'], ['PICNIC\nAREA', '#1a4a1a']] : [['DANGER!\nZOMBIES', '#9a0a0a'], ['KEEP OUT', '#9a0a0a'], ['SAFE ZONE\n2 KM →', '#1a4a1a'], ['HELP', '#9a0a0a'], ['NO ENTRY', '#9a0a0a'], ['CITY\nCLOSED', '#222'], ['← CITY', '#222'], ['TURN BACK', '#9a0a0a'],
   ['FARM\nFOR SALE', '#1a4a1a'], ['STAY\nINSIDE', '#9a0a0a'], ['MOUNTAINS\nCLOSED', '#222'], ['HELP US', '#9a0a0a']];
 for (const [text, color] of SIGNS) { const s = findSpot(1); if (s) addSign(...s, text, color); }
 for (let i = 0; i < 600; i++) { const s = findSpot(1.5); if (s) addTree(...s); }
@@ -2742,7 +2864,7 @@ function updateSky(dt) {
     clockEl.textContent = (e >= 0 ? '☀️ ' : '🌙 ') + Math.floor(mins / 60) + ':' + String(mins % 60).padStart(2, '0');
   }
   const isNight = e < 0;
-  if (isNight !== wasNight && playing) showMsg(isNight ? '🌙 Night is falling... the zombies are getting stronger!' : '☀️ The sun is rising. You survived the night!', 3500);
+  if (isNight !== wasNight && playing) showMsg(BEFORE ? (isNight ? '🌙 Night is falling. Time to head home!' : '☀️ Good morning!') : isNight ? '🌙 Night is falling... the zombies are getting stronger!' : '☀️ The sun is rising. You survived the night!', 3500);
   wasNight = isNight;
 }
 
@@ -3009,6 +3131,24 @@ const Sound = (() => {
   function click() { const v = me(0.18); if (!v) return; blip(v, 'square', 1800, v.t, 0.025, 0.25); v.done(0.1); }
   function nope() { const v = me(0.3); if (!v) return; blip(v, 'triangle', 330, v.t, 0.12, 0.5); blip(v, 'triangle', 247, v.t + 0.13, 0.18, 0.5); v.done(0.5); }
 
+  // ---------- CARS (before the outbreak): honking, and the hum of the engine ----------
+  function honk(p, twice = false) {   // "MEEP!" two notes at once, like a real car horn
+    const v = voice(p.x, p.y + 1, p.z, 70, 0.5); if (!v) return;
+    const lp = filter('lowpass', 1800, 0.7), eg = gain(0); lp.connect(eg).connect(v.in);
+    for (const f of [392, 494]) osc('square', f, v.t, twice ? 0.6 : 0.4).connect(lp);
+    eg.gain.setValueAtTime(0.0001, v.t);
+    for (const [a, b] of twice ? [[0, 0.16], [0.24, 0.55]] : [[0, 0.38]]) { eg.gain.linearRampToValueAtTime(0.5, v.t + a + 0.015); eg.gain.setValueAtTime(0.5, v.t + b - 0.02); eg.gain.linearRampToValueAtTime(0.0001, v.t + b); }
+    v.done(0.7);
+  }
+  function engine(p, speed) {   // called twice a second for the closest cars: the pieces overlap into a smooth hum
+    const v = voice(p.x, p.y + 0.5, p.z, 32, 0.12 + speed * 0.012); if (!v) return;
+    const f = 38 + speed * 5, o = osc('sawtooth', f, v.t, 0.7), lp = filter('lowpass', 220 + speed * 25, 0.8), eg = gain(0);
+    env(eg.gain, v.t, 0.15, 0.3, 0.25, 0.9);
+    o.connect(lp).connect(eg).connect(v.in);
+    if (speed > 2) burst(v, v.t, 0.6, 'lowpass', 450, 0.6, 0.25);   // the tyres rolling on the road
+    v.done(0.8);
+  }
+
   // ---------- NATURE: wind all the time, birds in the day, crickets and an owl at night ----------
   function bird() {
     const P = camera.position, a = rand(0, 6.28), r = rand(12, 35);
@@ -3079,7 +3219,7 @@ const Sound = (() => {
   }
   let volume = +(localStorage.getItem('zs-vol') ?? 0.7);
   function setVolume(v) { volume = v; localStorage.setItem('zs-vol', v); }
-  return { start, update, zombie, rasp, zstep, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, toggleMute, setVolume, getVolume: () => volume };
+  return { start, update, zombie, rasp, zstep, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, honk, engine, toggleMute, setVolume, getVolume: () => volume };
 })();
 
 // =====================================================================
@@ -3667,6 +3807,18 @@ function resume(withPad) {
   if (withPad !== true) lockMouse();   // with a controller you don't need the mouse
 }
 startScreen.addEventListener('click', () => resume());
+// the two buttons at the top of the menu switch between the two games (the page loads again with the other city)
+document.getElementById('modeBar').addEventListener('click', e => e.stopPropagation());   // (not "click to play")
+document.querySelectorAll('#modeBar button').forEach(b => {
+  const isBefore = b.dataset.mode === 'before';
+  b.classList.toggle('on', isBefore === BEFORE);
+  b.addEventListener('click', () => {
+    if (isBefore === BEFORE) return;   // already playing that one
+    const u = new URL(location.href);
+    if (isBefore) u.searchParams.set('before', ''); else u.searchParams.delete('before');
+    location.href = u.toString().replace(/before=(&|$)/, 'before$1');
+  });
+});
 gameoverScreen.addEventListener('click', () => { restart(); gameoverScreen.style.display = 'none'; resume(); });
 let wasLocked = false;
 document.addEventListener('pointerlockchange', () => {
@@ -3969,6 +4121,7 @@ function attack(weapon, now) {
     if ((dot > 0.35 || d < 1.2) && d < bestD) { best = z; bestD = d; }
   }
   net.atk++;   // (so the other players see your swing)
+  if (!best && BEFORE && hitPerson(fx, fz, weapon.reach)) return;
   if (!best) return;
   const dx = best.root.position.x - player.position.x, dz = best.root.position.z - player.position.z, d = Math.hypot(dx, dz) || 1;
   if (view !== 0) player.rotation.y = Math.atan2(dx, dz);   // turn to face who you hit
@@ -4142,9 +4295,12 @@ function restart(first = false) {
     const a = rand(0, Math.PI * 2), r = rand(1.5, 5), s = new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
     collide(s, PR);
     player.position.set(s.x, groundAt(s.x, s.z), s.z);
+  } else if (BEFORE) {   // on the sidewalk (the middle of the city is a busy crossing!)
+    const s = new THREE.Vector3(5.3, 0, 10); collide(s, PR);
+    player.position.set(s.x, groundAt(s.x, s.z), s.z);
   } else player.position.set(0, groundAt(0, 0), 0);
   vel.set(0, 0, 0);
-  if (fresh) for (let i = 0; i < 6; i++) spawnZombie();
+  if (fresh && !BEFORE) for (let i = 0; i < 6; i++) spawnZombie();   // (no zombies yet before the outbreak)
   // you start with a baseball bat and 2 apples
   slots = new Array(9).fill(null);
   slots[0] = { type: 'bat', count: 1 };
@@ -4429,6 +4585,7 @@ function update(dt) {
 
   // don't walk through things
   collide(player.position, PR, player.position.y);
+  if (BEFORE) pushFromBefore(player.position, PR);   // cars and people push you out of the way
   // the mountains at the edge of the world are too steep to climb
   if (keepInWorld(player.position) && performance.now() > edgeMsgAt) { edgeMsgAt = performance.now() + 6000; showMsg('The mountains are too steep to climb! Turn back.', 3000); }
 
@@ -4463,7 +4620,7 @@ function update(dt) {
     net.worldT += dt;
     updateZombies(dt);
     updatePickups(dt);
-    if (!MP.on || net.isHost) {
+    if (!BEFORE && (!MP.on || net.isHost)) {
       // more zombies the longer the world has been going, and at night (and more when there are more of you)
       const t = MP.on ? net.worldT : timeAlive;
       let n = playing && !dead ? 1 : 0;
@@ -4524,6 +4681,7 @@ function update(dt) {
   netTick(dt);
   updateBits(dt);
   updateAnimals(dt);
+  updateBefore(playing ? dt : 0);
   const P = player.position;
   for (const f of furnitureSets) {   // only draw furniture in buildings close to you (upstairs: only if you're in that building)
     const info = f.userData.info;
@@ -4833,6 +4991,301 @@ function onNet(m) {
       if (Number.isFinite(m.W)) net.worldT = m.W;
       break;
   }
+}
+
+// =====================================================================
+//  BEFORE THE OUTBREAK: cars driving around the city, and people walking on the sidewalks
+// =====================================================================
+// (only in Before mode: in the apocalypse these lists stay empty)
+const traffic = [], people = [];
+const LANE = 1.25;   // cars drive this far to the RIGHT of the yellow line in the middle of the road
+
+// --- the roads are a grid of crossings (5 x 5). A car drives from one crossing to the next,
+//     then turns (or goes straight) onto the next road. ---
+const roadNode = (i, j) => ({ i, j, x: ROADS[i], z: ROADS[j] });
+function nextRoads(A, B) {   // where can you drive from crossing B (without going back to A)?
+  const out = [];
+  for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const i = B.i + di, j = B.j + dj;
+    if (i < 0 || j < 0 || i >= ROADS.length || j >= ROADS.length || (i === A.i && j === A.j)) continue;
+    out.push(roadNode(i, j));
+  }
+  return out;
+}
+// the straight part: from just after crossing A to just before crossing B, in the right-hand lane
+function roadSeg(A, B) {
+  const len = Math.hypot(B.x - A.x, B.z - A.z), dx = (B.x - A.x) / len, dz = (B.z - A.z) / len, rx = -dz, rz = dx;
+  return { turn: false, A, B, dx, dz, rx, rz, len: len - 12,
+           p0: { x: A.x + dx * 6 + rx * LANE, z: A.z + dz * 6 + rz * LANE },
+           p1: { x: B.x - dx * 6 + rx * LANE, z: B.z - dz * 6 + rz * LANE } };
+}
+// the curve through a crossing, from the end of one road to the start of the next (a smooth "Bezier" curve)
+function turnSeg(r1, r2) {
+  const straight = r1.dx * r2.dx + r1.dz * r2.dz > 0.9;
+  const c = straight ? { x: (r1.p1.x + r2.p0.x) / 2, z: (r1.p1.z + r2.p0.z) / 2 }
+                     : { x: r1.B.x + (r1.rx + r2.rx) * LANE, z: r1.B.z + (r1.rz + r2.rz) * LANE };   // where the two lanes meet
+  const seg = { turn: true, straight, node: r1.B.i + ',' + r1.B.j, p0: r1.p1, c, p1: r2.p0, len: 0 };
+  let px = seg.p0.x, pz = seg.p0.z;
+  for (let k = 1; k <= 10; k++) { const q = bezier(seg, k / 10); seg.len += Math.hypot(q.x - px, q.z - pz); px = q.x; pz = q.z; }
+  return seg;
+}
+function bezier(seg, t) {
+  const a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
+  return { x: a * seg.p0.x + b * seg.c.x + c * seg.p1.x, z: a * seg.p0.z + b * seg.c.z + c * seg.p1.z,
+           hx: 2 * (1 - t) * (seg.c.x - seg.p0.x) + 2 * t * (seg.p1.x - seg.c.x), hz: 2 * (1 - t) * (seg.c.z - seg.p0.z) + 2 * t * (seg.p1.z - seg.c.z) };
+}
+// where a car is (and which way it points), from how far along its road or curve it is
+function placeCar(c) {
+  const g = c.seg;
+  if (g.turn) {
+    const q = bezier(g, clamp(c.s / g.len, 0, 1)), hl = Math.hypot(q.hx, q.hz) || 1;
+    c.x = q.x; c.z = q.z; c.hx = q.hx / hl; c.hz = q.hz / hl;
+  } else {
+    const t = clamp(c.s / g.len, 0, 1);
+    c.x = g.p0.x + (g.p1.x - g.p0.x) * t; c.z = g.p0.z + (g.p1.z - g.p0.z) * t; c.hx = g.dx; c.hz = g.dz;
+  }
+  c.y = heightAt(c.x, c.z);
+  c.mesh.position.set(c.x, c.y, c.z);
+  c.mesh.rotation.y = Math.atan2(-c.hz, c.hx);   // (car models point along +x)
+}
+// only one car at a time drives through each crossing (the others wait at the line, like at a 4-way stop)
+const crossingUsedBy = new Map();
+function driveOn(c) {   // reached the end of a road or curve: what's next?
+  if (c.seg.turn) { if (crossingUsedBy.get(c.seg.node) === c) crossingUsedBy.delete(c.seg.node); c.seg = c.next; c.next = null; return; }
+  const B = c.seg.B, C = pick(nextRoads(c.seg.A, B)), r2 = roadSeg(B, C);
+  c.seg = turnSeg(c.seg, r2); c.next = r2;
+  crossingUsedBy.set(c.seg.node, c);
+}
+
+// --- people: a simple face (no moving parts, so each person is only a few pieces to draw) ---
+const peopleMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+function randomPersonLook() {
+  const L = Object.assign({}, DEFAULT_LOOK);
+  L.girl = Math.random() < 0.5;
+  for (const k in LOOK_OPTIONS) L[k] = Math.floor(Math.random() * LOOK_OPTIONS[k].length);
+  for (const k in LOOK_STYLES) L[k] = Math.floor(Math.random() * LOOK_STYLES[k].length);
+  // normal city people: mostly no silly hats, capes, wings or swords
+  for (const k of ['beard', 'hat', 'glasses', 'gloves', 'neck', 'cheeks']) if (Math.random() < 0.6) L[k] = 0;
+  if (Math.random() < 0.7) L.pattern = 0;
+  L.pack = Math.random() < 0.3 ? 1 : 0;
+  if (L.girl && Math.random() < 0.9) L.beard = 0;
+  if (L.cheeks === 3) L.cheeks = 0;   // no war paint
+  return L;
+}
+function makePerson(L) {
+  const root = new THREE.Group(), bodyG = new THREE.Group(); root.add(bodyG);
+  const up = new THREE.Group(); up.position.y = 0.8; bodyG.add(up);
+  const hd = new THREE.Group(); hd.position.y = 1.0; up.add(hd);
+  const q = { root, body: bodyG, upper: up, head: hd,
+              armL: pivot(up, -0.53, 0.95), armR: pivot(up, 0.53, 0.95), legL: pivot(bodyG, -0.2, 0.8), legR: pivot(bodyG, 0.2, 0.8) };
+  dressUp(q, L, peopleMat);
+  // swap the moving face for a still one: eyebrows and a mouth, glued onto the head
+  const face = hd.userData.face;
+  if (face) { hd.remove(face); face.traverse(o => o.geometry && o.geometry.dispose()); hd.userData.face = null; }
+  const f = new THREE.Group(), Z = 0.305, hair = LOOK_OPTIONS.hair[L.hair % LOOK_OPTIONS.hair.length];
+  for (const s of [-1, 1]) box(0.15, 0.035, 0.02, shade(hair, 0.85), s * 0.15, 0.44, Z + 0.008, f);
+  box(0.13, 0.035, 0.02, L.girl ? 0xc0504a : 0x9a4a3a, 0, 0.165, Z + 0.005, f);
+  bakeGroup(f, peopleMat); hd.add(f);
+  root.scale.setScalar(SIZE);
+  scene.add(root);
+  return q;
+}
+// a person walks around the sidewalk of one block: a square ring R from the middle of the block.
+// s = how far around the ring (0 to 8R), starting at the (-R, -R) corner
+const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+function ringPos(p) {
+  const R = p.R, side = Math.floor(p.s / (2 * R)) % 4, t = p.s - side * 2 * R - R;
+  const [ax, az] = CORNERS[side], [bx, bz] = CORNERS[(side + 1) % 4];
+  const dx = (bx - ax) / 2, dz = (bz - az) / 2;   // the way this side of the ring goes
+  return { x: p.cx + (ax + bx) / 2 * R + dx * t, z: p.cz + (az + bz) / 2 * R + dz * t, dx: dx * p.dir, dz: dz * p.dir };
+}
+
+if (BEFORE) {
+  // ---- the cars ----
+  const carMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  for (let n = 0, tries = 0; n < 14 && tries < 400; tries++) {
+    const A = roadNode(Math.floor(rand(0, ROADS.length)), Math.floor(rand(0, ROADS.length)));
+    const seg = roadSeg(A, pick(nextRoads({ i: -9, j: -9 }, A)));
+    const c = { seg, next: null, s: rand(0, seg.len), speed: 0, vmax: rand(7.5, 10), size: null, mesh: null,
+                x: 0, y: 0, z: 0, hx: 1, hz: 0, blockP: 0, blockC: 0, ignoreC: 0, honkT: 0 };
+    const t = clamp(c.s / seg.len, 0, 1), x = seg.p0.x + (seg.p1.x - seg.p0.x) * t, z = seg.p0.z + (seg.p1.z - seg.p0.z) * t;
+    if (traffic.some(o => Math.hypot(o.x - x, o.z - z) < 10)) continue;   // not on top of another car
+    const g = addCar(0, 0, 0, undefined, true);
+    c.size = g.userData.size;
+    c.mesh = bakeWorld(g, carMat);
+    scene.add(c.mesh);
+    placeCar(c);
+    traffic.push(c); n++;
+  }
+  // ---- the people ----
+  const blocks = [];
+  for (const cx of [-75, -25, 25, 75]) for (const cz of [-75, -25, 25, 75]) blocks.push([cx, cz]);
+  for (let i = 0; i < 30; i++) {
+    const [cx, cz] = pick(blocks), R = pick([19.1, 20.3]);
+    const p = Object.assign(makePerson(randomPersonLook()), {
+      cx, cz, R, s: rand(0, 8 * R), dir: pick([-1, 1]), speed: rand(1.1, 1.6), wait: 0, flee: 0, blocked: 0,
+      cross: null, walkT: rand(0, 6), walkAmp: 0, x: 0, z: 0 });
+    const q = ringPos(p); p.x = q.x; p.z = q.z;
+    p.root.position.set(p.x, heightAt(p.x, p.z) + 0.12, p.z);
+    people.push(p);
+  }
+}
+
+// is a car close to this spot? (people look both ways before crossing the street!)
+const carNear = (x, z, d) => traffic.some(c => Math.hypot(c.x - x, c.z - z) < d);
+
+let trafficSoundT = 0;
+function updateBefore(dt) {
+  if (!BEFORE) return;
+  const P = player.position, cam = camera.position, far = scene.fog.far + 10;
+  // ---------- cars ----------
+  for (const c of traffic) {
+    c.mesh.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < far;
+    if (!dt) continue;
+    const { L } = c.size;
+    // how fast it wants to go: slower through crossings and when turning
+    let want = c.seg.turn ? (c.seg.straight ? c.vmax * 0.8 : 4.5) : c.vmax;
+    let waitHere = false;
+    if (!c.seg.turn) {
+      want = Math.min(want, 4.5 + (c.seg.len - c.s) * 0.6);
+      const u = crossingUsedBy.get(c.seg.B.i + ',' + c.seg.B.j);
+      if (u && u !== c) { waitHere = true; want = Math.min(want, Math.max(0, c.seg.len - c.s - 0.2) * 1.4); }   // someone else is in the crossing
+    }
+    // anything in front of it? you, a person, or another car
+    let gap = 1e9, who = null, blocker = null;
+    const ahead = (ox, oz, r, wide, what, obj = null) => {
+      const rx = ox - c.x, rz = oz - c.z, f = rx * c.hx + rz * c.hz;
+      if (f <= 0 || f > 16) return;
+      if (Math.abs(rx * c.hz - rz * c.hx) > wide) return;
+      const g = f - L / 2 - r;
+      if (g < gap) { gap = g; who = what; blocker = obj; }
+    };
+    if (!dead && Math.abs(P.y - c.y) < 2.5) ahead(P.x, P.z, PR, 1.7, 'player');
+    for (const p of people) ahead(p.x, p.z, 0.3, 1.6, 'person');
+    if (c.ignoreC <= 0) for (const o of traffic) {
+      if (o === c) continue;
+      const along = Math.abs(o.hx * c.hx + o.hz * c.hz);
+      ahead(o.x, o.z, along * o.size.L / 2 + (1 - along) * o.size.W / 2, 1.9, 'car', o);
+    }
+    if (gap < 1.6) want = 0; else want = Math.min(want, (gap - 1.6) * 1.4);
+    // speed up gently, brake hard
+    c.speed = want < c.speed ? Math.max(want, c.speed - 14 * dt) : Math.min(want, c.speed + 3.5 * dt);
+    // stuck behind you: HONK! Stuck behind another car for a long time: squeeze past (so cars never get stuck forever)
+    c.honkT -= dt; c.ignoreC -= dt;
+    const stopped = c.speed < 0.3 && want < 0.3;
+    c.blockP = stopped && who === 'player' ? c.blockP + dt : 0;
+    if (c.blockP > 1 && c.honkT <= 0) { Sound.honk({ x: c.x, y: c.y, z: c.z }, Math.random() < 0.4); c.honkT = 3; }
+    c.blockC = stopped && who === 'car' ? c.blockC + dt : 0;
+    if (c.blockC > 3 && !(blocker && blocker.ignoreC > 0)) { c.ignoreC = 1.5; c.blockC = 0; }   // (only one of two stuck cars goes first)
+    c.s += c.speed * dt;
+    if (waitHere) c.s = Math.min(c.s, c.seg.len - 0.01);
+    while (c.s >= c.seg.len) { c.s -= c.seg.len; driveOn(c); }
+    placeCar(c);
+  }
+  // engines: the 3 closest cars hum
+  trafficSoundT -= dt;
+  if (dt && trafficSoundT <= 0) {
+    trafficSoundT = 0.5;
+    traffic.map(c => [Math.hypot(c.x - P.x, c.z - P.z), c]).filter(a => a[0] < 32).sort((a, b) => a[0] - b[0]).slice(0, 3)
+      .forEach(([, c]) => Sound.engine({ x: c.x, y: c.y, z: c.z }, c.speed));
+  }
+  // ---------- people ----------
+  for (const p of people) {
+    const show = Math.hypot(p.x - cam.x, p.z - cam.z) < 70;
+    p.root.visible = show;
+    if (!dt) continue;
+    p.flee = Math.max(0, p.flee - dt);
+    const speed = p.flee > 0 ? 4.2 : p.speed;
+    let moving = false, hx = 0, hz = 0;
+    if (p.cross) {
+      // crossing the street (on the crosswalk)
+      const k = p.cross;
+      // still on the sidewalk and a car is coming: wait. (Once you're out on the road, keep going: don't stop in front of a car!)
+      if (k.t < 0.3 && k.wait < 4 && p.flee <= 0 && carNear(p.x, p.z, 9)) k.wait += dt;
+      else {
+        k.t = Math.min(k.len, k.t + speed * dt);
+        p.x = k.x0 + (k.x1 - k.x0) * k.t / k.len; p.z = k.z0 + (k.z1 - k.z0) * k.t / k.len;
+        hx = k.x1 - k.x0; hz = k.z1 - k.z0; moving = true;
+        if (k.t >= k.len) { p.cx = k.cx; p.cz = k.cz; p.s = k.s; p.cross = null; }
+      }
+    } else if (p.wait > 0) {
+      p.wait -= dt;   // stopped to look at something
+    } else {
+      const q = ringPos(p);
+      // you're in the way: stop (and after a while turn around)
+      const dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz);
+      if (d < 1.2 && dx * q.dx + dz * q.dz > 0 && Math.abs(P.y - p.root.position.y) < 2) {
+        p.blocked += dt; hx = q.dx; hz = q.dz;
+        if (p.blocked > 1.5) { p.dir = -p.dir; p.blocked = 0; }
+      } else {
+        p.blocked = 0;
+        const R = p.R, before = p.s;
+        p.s = ((p.s + p.dir * speed * dt) % (8 * R) + 8 * R) % (8 * R);
+        // went past a corner? maybe cross the street to the next block
+        const sideB = Math.floor(before / (2 * R)), sideA = Math.floor(p.s / (2 * R));
+        if (sideA !== sideB && p.flee <= 0 && Math.random() < 0.3) {
+          const k = p.dir > 0 ? (sideB + 1) % 4 : sideB;   // the corner we just went round
+          const [sx, sz] = CORNERS[k], alongX = sideB % 2 === 0;   // were we walking along x?
+          const ncx = p.cx + (alongX ? sx * 50 : 0), ncz = p.cz + (alongX ? 0 : sz * 50);
+          const x0 = p.cx + sx * R, z0 = p.cz + sz * R;
+          const x1 = ncx + (alongX ? -sx : sx) * R, z1 = ncz + (alongX ? sz : -sz) * R;
+          if (Math.abs(ncx) < 100 && Math.abs(ncz) < 100 && !carNear((x0 + x1) / 2, (z0 + z1) / 2, 16)) {
+            const nk = CORNERS.findIndex(([a, b]) => a === (alongX ? -sx : sx) && b === (alongX ? sz : -sz));
+            p.cross = { x0, z0, x1, z1, t: 0, wait: 0, len: Math.hypot(x1 - x0, z1 - z0), cx: ncx, cz: ncz, s: nk * 2 * R };
+            p.s = k * 2 * R;
+          }
+        }
+        if (!p.cross && p.flee <= 0 && Math.random() < dt * 0.03) p.wait = rand(1, 4);
+        const q2 = p.cross ? { x: p.cross.x0, z: p.cross.z0 } : ringPos(p);
+        p.x = q2.x; p.z = q2.z; hx = q.dx; hz = q.dz; moving = true;
+      }
+    }
+    p.root.position.set(p.x, heightAt(p.x, p.z) + (p.cross ? 0.03 : 0.12), p.z);
+    if (hx || hz) p.root.rotation.y += wrapAngle(Math.atan2(hx, hz) - p.root.rotation.y) * Math.min(1, dt * 8);
+    if (!show) continue;
+    // walking: legs and arms swing (faster when running away)
+    const run = p.flee > 0;
+    p.walkAmp = ease(p.walkAmp, moving ? (run ? 1.05 : 0.6) : 0, 10, dt);
+    if (moving) p.walkT += dt * speed * (run ? 3 : 5.5);
+    const swing = Math.sin(p.walkT) * p.walkAmp;
+    p.legL.rotation.x = swing; p.legR.rotation.x = -swing;
+    p.armL.rotation.set(-swing, 0, -0.06); p.armR.rotation.set(swing, 0, 0.06);
+    p.upper.rotation.x = ease(p.upper.rotation.x, run ? 0.18 : 0, 10, dt);
+  }
+}
+// you can't walk through cars and people: they push you out of the way
+function pushFromBefore(p, r) {
+  for (const c of traffic) {
+    if (p.y > c.y + c.size.top) continue;
+    const rx = p.x - c.x, rz = p.z - c.z, f = rx * c.hx + rz * c.hz, s = rx * c.hz - rz * c.hx;
+    const ex = c.size.L / 2 + r - Math.abs(f), ez = c.size.W / 2 + r - Math.abs(s);
+    if (ex <= 0 || ez <= 0) continue;
+    if (ex < ez) { const k = Math.sign(f) || 1; p.x += c.hx * ex * k; p.z += c.hz * ex * k; }
+    else { const k = Math.sign(s) || 1; p.x += c.hz * ez * k; p.z -= c.hx * ez * k; }
+  }
+  for (const q of people) {
+    if (!q.root.visible || Math.abs(p.y - q.root.position.y) > 1.6) continue;
+    const dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz), min = r + 0.3;
+    if (d < min && d > 0.001) { p.x += dx / d * (min - d); p.z += dz / d * (min - d); }
+  }
+}
+// you hit someone: they don't like that, and run away from you
+function hitPerson(fx, fz, reach) {
+  const P = player.position;
+  let best = null, bestD = 1e9;
+  for (const p of people) {
+    const dx = p.x - P.x, dz = p.z - P.z, d = Math.hypot(dx, dz);
+    if (d > reach + 0.3 || Math.abs(p.root.position.y - P.y) > 2.2) continue;
+    if (((dx * fx + dz * fz) / (d || 1) > 0.35 || d < 1.2) && d < bestD) { best = p; bestD = d; }
+  }
+  if (!best) return false;
+  showMsg('😠 "Hey! Stop that!"', 2500);
+  best.flee = 6; best.wait = 0;
+  if (!best.cross) {   // run AWAY from you
+    const q = ringPos(best);
+    if (q.dx * (best.x - P.x) + q.dz * (best.z - P.z) < 0) best.dir = -best.dir;
+  }
+  return true;
 }
 
 restart(true); // place the player (and, if this is a brand new world, the first zombies and the loot)
