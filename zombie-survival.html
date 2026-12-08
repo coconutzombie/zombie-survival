@@ -389,6 +389,7 @@ const ROADS = [-100, -50, 0, 50, 100];
 const ROAD_HALF = 4;          // roads are 8 wide
 const CITY = 104;             // the city goes from -104 to 104
 const cheb = (x, z) => Math.max(Math.abs(x), Math.abs(z));
+const PRISON = { x: 225, z: 0, h: 25 };   // the prison, out at the end of the highway going east (h = half as wide)
 const inCity = (x, z, m = 0) => cheb(x, z) < CITY + m;
 // how far a spot is from the middle of the nearest road
 function roadDist(x, z) {
@@ -413,12 +414,14 @@ function heightAt(x, z) {
   const m = cheb(x, z);
   const flatCity = smooth(CITY + 6, CITY + 40, m);                     // the city is flat
   const flatRoad = smooth(6, 18, roadDist(x, z));                     // roads are flat
+  const flatPrison = smooth(PRISON.h + 3, PRISON.h + 25, cheb(x - PRISON.x, z - PRISON.z));   // so is the prison
   const mt = mountainAt(x, z);
   const peaks = 0.7 + 0.3 * Math.sin(x * 0.045 + 1) * Math.cos(z * 0.052 - 2) + 0.15 * Math.sin(x * 0.13 + z * 0.11);   // ridges and peaks
-  return rawHeight(x, z) * (Math.min(flatCity, flatRoad) + mt * 1.5) + mt * mt * 60 * peaks;
+  return rawHeight(x, z) * (Math.min(flatCity, flatRoad, flatPrison) + mt * 1.5) + mt * mt * 60 * peaks;
 }
 // Floors inside ruined houses (so you walk on the floor, not the dirt under it)
 const floors = [];
+const camBoxes = [];   // small places with no roof (prison cells): the camera stays inside them, not out through the walls
 function groundAt(x, z) {
   let h = heightAt(x, z);
   for (const f of floors) {
@@ -665,7 +668,7 @@ const STEP = 0.35; // how high you can step up without jumping
 //        if something is way above your head (like a table upstairs), it's not in the way either
 function collide(p, radius, feetY) {
   for (const o of nearObstacles(p.x, p.z)) {
-    if (o.ceil) continue;   // floors and roofs: only for standing on, never in the way
+    if (o.ceil || o.off) continue;   // floors and roofs: only for standing on, never in the way
     if (feetY !== undefined) {
       if (o.top !== undefined && feetY >= o.top - STEP) continue;
       if (o.base !== undefined && feetY + 1.6 < o.base) continue;
@@ -695,7 +698,7 @@ function collide(p, radius, feetY) {
 function playerGround(x, z, feetY) {
   let h = groundAt(x, z);
   for (const o of nearObstacles(x, z)) {
-    if (o.top === undefined || o.top > feetY + STEP || o.top <= h) continue;
+    if (o.top === undefined || o.off || o.top > feetY + STEP || o.top <= h) continue;
     if (o.ceil && feetY < o.top - 0.6) continue;   // you're under the floor, not on it
     if (insideObstacle(o, x, z, 0.15)) h = o.top;
   }
@@ -1160,8 +1163,8 @@ function signTexture(text, color) {
   for (let i = 0; i < 300; i++) { g.fillStyle = 'rgba(60,40,20,0.3)'; g.fillRect(Math.random() * 256, Math.random() * 128, 3, 2); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-function addSign(x, z, text, color = '#8a1010') {
-  const g = new THREE.Group(); g.position.set(x, heightAt(x, z), z); g.rotation.y = rand(0, 6); g.rotation.z = rand(-0.2, 0.2) * (BEFORE ? 0 : 1);
+function addSign(x, z, text, color = '#8a1010', rot) {
+  const g = new THREE.Group(); g.position.set(x, heightAt(x, z), z); g.rotation.y = rot ?? rand(0, 6); g.rotation.z = rand(-0.2, 0.2) * (BEFORE ? 0 : 1);
   box(0.15, 2.2, 0.15, 0x6b4a2b, 0, 1.1, 0, g);
   const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 0.08),
     [M(0x8b6b4a), M(0x8b6b4a), M(0x8b6b4a), M(0x8b6b4a), new THREE.MeshLambertMaterial({ map: signTexture(text, color) }), M(0x8b6b4a)]);
@@ -2250,6 +2253,136 @@ function buildBlock(cx, cz, type, ruin = false) {
 }
 
 // ---------- The countryside around the city ----------
+// ---------- THE PRISON: far out in the countryside, at the end of the highway going east ----------
+// Before the outbreak: guards, prisoners and a gate that's locked. In the apocalypse: broken open... and full of zombies in orange.
+function gatePanel(parent) {   // a big gate made of metal bars (8.7 wide, 4.6 high)
+  const g = new THREE.Group(); if (parent) parent.add(g);
+  const metal = 0x3a3d40;
+  for (const y of [0.15, 2.3, 4.5]) box(0.14, 0.18, 8.7, metal, 0, y, 0, g);               // the bars across
+  for (const z of [-4.3, 4.3]) box(0.16, 4.6, 0.16, metal, 0, 2.3, z, g);                   // the sides
+  for (let z = -3.95; z <= 3.96; z += 0.36) box(0.06, 4.4, 0.06, 0x55595d, 0, 2.3, z, g);  // the bars going up
+  box(0.04, 0.5, 1.6, 0xd8b020, 0.08, 3.2, 0, g);                                            // a yellow sign: "NO ENTRY"
+  return g;
+}
+function addPrison() {
+  const { x: PX, z: PZ, h: PH } = PRISON, H = 5, T = 0.6, GATE = 4.3;
+  const g = new THREE.Group(); g.position.set(PX, 0, PZ); scene.add(g);
+  const wallC = BEFORE ? 0xa8a49a : 0x86827a, dark = shade(wallC, 0.72), metal = 0x3a3d40, wood = 0x7a5a3a;
+  // the ground inside: concrete
+  box(2 * PH, 0.1, 2 * PH, BEFORE ? 0x9a978f : 0x7e7c75, 0, 0.025, 0, g).castShadow = false;
+  floors.push({ x: PX, z: PZ, hw: PH, hd: PH, rot: 0, y: 0.075 });
+  // a piece of wall: a darker stripe at the bottom, a cap on top, and barbed wire
+  const wall = (lx, lz, len, alongX, h = H, wire = true) => {
+    const w = alongX ? len : T, d = alongX ? T : len;
+    box(w, h, d, wallC, lx, h / 2, lz, g); box(w + 0.04, 0.5, d + 0.04, dark, lx, 0.25, lz, g); box(w + 0.1, 0.15, d + 0.1, dark, lx, h + 0.07, lz, g);
+    solid(g, lx, lz, w / 2, d / 2, h + 0.15);
+    if (!wire) return;
+    for (let s = -len / 2 + 0.4; s <= len / 2 - 0.3; s += 3) box(0.06, 0.9, 0.06, metal, alongX ? lx + s : lx, h + 0.6, alongX ? lz : lz + s, g);
+    for (const y of [0.45, 0.75, 1.0]) box(alongX ? len : 0.03, 0.03, alongX ? 0.03 : len, 0x2a2a2a, lx, h + y, lz, g);
+  };
+  wall(0, PH, 2 * PH + T, true);                                           // north
+  if (BEFORE) wall(0, -PH, 2 * PH + T, true);                              // south
+  else {                                                                   // (apocalypse: something crashed through the south wall)
+    wall(-10.65, -PH, 29.3, true); wall(17.15, -PH, 16.3, true);
+    for (let i = 0; i < 9; i++) box(rand(0.4, 1.2), rand(0.3, 0.8), rand(0.4, 1.1), pick([wallC, dark]), rand(4.5, 9), 0.25, -PH + rand(-2, 2), g).rotation.set(rand(-0.4, 0.4), rand(0, 3), rand(-0.4, 0.4));
+  }
+  // east: one bit of wall is lower (it's being repaired)... and someone left crates next to it!
+  wall(PH, -21.5, 7, false); wall(PH, -16, 4, false, 3.4, false); wall(PH, 5.5, 39, false);
+  for (const [lx, n] of [[PH - 2.9, 1], [PH - 1.75, 2], [PH - 0.6, 3]]) {
+    for (let k = 0; k < n; k++) box(1.12, 1.1, 1.12, k % 2 ? 0x9a7a4a : 0x8a6a3a, lx, 0.56 + k * 1.13, -16 + (k % 2 ? 0.05 : -0.05), g);
+    solid(g, lx, -16, 0.56, 0.56, n * 1.13);
+  }
+  for (const z of [-17.9, -14.1]) box(0.08, 4.2, 0.08, 0x8a8a8a, PH - 0.5, 2.1, z, g);    // scaffolding poles
+  box(0.08, 0.08, 3.8, 0x8a8a8a, PH - 0.5, 4.1, -16, g);
+  // west: the gate (with a big sign over it)
+  wall(-PH, GATE + 1 + (PH - GATE - 1) / 2, PH - GATE - 1 + T / 2, false); wall(-PH, -(GATE + 1 + (PH - GATE - 1) / 2), PH - GATE - 1 + T / 2, false);
+  for (const s of [-1, 1]) { box(1.0, 6.4, 1.0, dark, -PH, 3.2, s * (GATE + 0.5), g); solid(g, -PH, s * (GATE + 0.5), 0.5, 0.5, 6.4); }
+  box(1.0, 0.9, 2 * GATE + 2, dark, -PH, 6.85, 0, g);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 0.75), new THREE.MeshLambertMaterial({ map: signTexture('STATE PRISON', BEFORE ? '#20304a' : '#3a3a3a') }));
+  sign.position.set(-PH - 0.52, 6.85, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
+  if (!BEFORE) {   // the gate was pushed over
+    const gp = gatePanel(g); gp.position.set(-PH - 2.6, 0.1, 0.6); gp.rotation.set(0, 0.15, Math.PI / 2 - 0.05);
+  }
+  // the cells along the north wall: bars at the front, a bunk bed and a toilet in each
+  PRISON.beds = []; PRISON.cells = [];
+  const CY = PH - T / 2;
+  for (let k = 0; k <= 6; k++) { box(0.25, 3, 4, wallC, -12 + k * 4, 1.5, CY - 2, g); solid(g, -12 + k * 4, CY - 2, 0.13, 2, 3); }
+  box(24.3, 0.3, 0.3, dark, 0, 3.0, CY - 4, g);
+  for (let i = 0; i < 6; i++) {
+    const cx = -10 + i * 4;
+    for (let bx = cx - 1.85; bx < cx + 0.9; bx += 0.25) box(0.05, 2.85, 0.05, metal, bx, 1.43, CY - 4, g);
+    for (const y of [0.1, 1.5, 2.8]) box(2.8, 0.06, 0.06, metal, cx - 0.47, y, CY - 4, g);
+    box(0.08, 2.9, 0.08, metal, cx + 1.88, 1.45, CY - 4, g);
+    solid(g, cx - 0.47, CY - 4, 1.42, 0.06, 3);
+    // bunk bed
+    const bx = cx - 1.43, bz = CY - 1.1;
+    for (const [px, pz] of [[-0.42, -0.97], [0.42, -0.97], [-0.42, 0.97], [0.42, 0.97]]) box(0.06, 2.0, 0.06, metal, bx + px, 1.0, bz + pz, g);
+    for (const y of [0.4, 1.6]) {
+      box(0.9, 0.1, 2.0, metal, bx, y, bz, g); box(0.84, 0.12, 1.94, BEFORE ? 0xdcd8c8 : 0x8a8676, bx, y + 0.11, bz, g);
+      box(0.6, 0.1, 0.35, 0xf0f0ea, bx, y + 0.22, CY - 0.35, g); box(0.86, 0.06, 1.1, BEFORE ? pick([0xd8661c, 0x6a6a72, 0x3a5a8a]) : 0x5a5650, bx, y + 0.2, bz - 0.35, g);
+    }
+    solid(g, bx, bz, 0.45, 1.0, 0.58);
+    box(0.42, 0.42, 0.5, 0xe8e8e8, cx + 1.45, 0.21, CY - 0.35, g); box(0.42, 0.3, 0.1, 0xe8e8e8, cx + 1.45, 0.55, CY - 0.1, g);   // toilet
+    solid(g, cx + 1.45, CY - 0.35, 0.21, 0.25, 0.42);
+    for (const y of [0.64, 1.84]) PRISON.beds.push({ x: PX + bx, z: PZ + CY - 1.95, y, yaw: Math.PI, pose: 'lie', cell: i });
+    camBoxes.push({ x0: PX + cx - 1.75, x1: PX + cx + 1.75, z0: PZ + CY - 3.85, z1: PZ + CY - 0.25 });
+    PRISON.cells.push({ in: { x: PX + cx + 1.4, z: PZ + CY - 3.1 }, out: { x: PX + cx + 1.4, z: PZ + CY - 5 }, stand: { x: PX + cx + 0.5, z: PZ + CY - 2.4 } });
+    if (!BEFORE && i % 2) shopSpots.push({ x: PX + cx + 0.6, z: PZ + CY - 2.4, y: 0.08, loot: 'home' });
+  }
+  // watch towers in the corners
+  PRISON.towers = [];
+  for (const [lx, lz] of [[-21, -21], [21, -21], [-21, 21], [21, 21]]) {
+    for (const [a, b] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]]) { box(0.25, 6.5, 0.25, metal, lx + a, 3.25, lz + b, g); box(0.12, 2.2, 0.12, metal, lx + a * 1.3, 7.85, lz + b * 1.3, g); }
+    solid(g, lx, lz, 1.25, 1.25, 6.75);
+    box(3.2, 0.25, 3.2, dark, lx, 6.62, lz, g);
+    for (const s of [-1, 1]) { box(3.2, 0.9, 0.08, metal, lx, 7.2, lz + s * 1.56, g); box(0.08, 0.9, 3.2, metal, lx + s * 1.56, 7.2, lz, g); }
+    const roof = box(3.6, 0.2, 3.6, 0x5a3a2a, lx, 9.0, lz, g);
+    if (!BEFORE && lx > 0 && lz > 0) { roof.rotation.z = 0.6; roof.position.y = 8.2; }   // (blown off a bit)
+    box(0.4, 0.3, 0.5, 0x2a2a2a, lx + (lx > 0 ? -1.3 : 1.3), 7.8, lz + (lz > 0 ? -1.3 : 1.3), g);   // searchlight
+    for (let y = 0.4; y < 6.6; y += 0.45) box(0.5, 0.05, 0.05, metal, lx + (lx > 0 ? -1.1 : 1.1), y, lz + (lz > 0 ? -1.25 : 1.25), g);   // ladder
+    PRISON.towers.push({ x: PX + lx, z: PZ + lz, y: 6.75 });
+  }
+  // the guards' booth inside the gate
+  box(3, 2.8, 3, 0x7a8a9a, -20, 1.4, -10, g); box(3.2, 0.2, 3.2, dark, -20, 2.9, -10, g);
+  for (const [x, z, w, d] of [[-20, -8.48, 2.2, 0.05], [-18.48, -10, 0.05, 2.2], [-21.52, -10, 0.05, 2.2]]) box(w, 1.0, d, BEFORE ? 0x9ac0d8 : 0x2a3038, x, 1.8, z, g);
+  solid(g, -20, -10, 1.5, 1.5, 3);
+  if (!BEFORE) shopSpots.push({ x: PX - 20, z: PZ - 7.8, y: 0.08, loot: 'tools' }, { x: PX - 17.5, z: PZ - 10, y: 0.08, loot: 'medical' });
+  // the yard: a basketball court, benches, picnic tables, weights and lamp posts
+  for (const [x, z, w, d] of [[0, -11, 14, 0.12], [0, -23, 14, 0.12], [-7, -17, 0.12, 12], [7, -17, 0.12, 12], [0, -17.5, 4, 0.12]]) box(w, 0.02, d, 0xe8e8e0, x, 0.085, z, g);
+  box(0.2, 3.3, 0.2, metal, 0, 1.65, -23.6, g); box(0.12, 0.12, 1.0, metal, 0, 3.25, -23.1, g); obstacles.push({ x: PX, z: PZ - 23.6, r: 0.2 });
+  box(1.8, 1.05, 0.08, 0xf0f0f0, 0, 3.45, -22.6, g); box(0.6, 0.45, 0.02, 0xc0392b, 0, 3.3, -22.55, g);
+  for (const [x, z, w, d] of [[0, -22.05, 0.5, 0.04], [0, -22.5, 0.5, 0.04], [-0.23, -22.28, 0.04, 0.45], [0.23, -22.28, 0.04, 0.45]]) box(w, 0.04, d, 0xe06a1a, x, 3.05, z, g);
+  PRISON.sits = [];
+  const bench = (x, z, r) => {
+    const b = new THREE.Group(); b.position.set(x, 0, z); b.rotation.y = r; g.add(b);
+    box(1.8, 0.08, 0.42, wood, 0, 0.46, 0, b); for (const s of [-0.75, 0.75]) box(0.08, 0.44, 0.4, metal, s, 0.22, 0, b);
+    solid(b, 0, 0, 0.9, 0.21, 0.5);
+    for (const s of [-0.45, 0.45]) { const c = Math.cos(r), sn = Math.sin(r), lx = s, lz = -0.05;   // where you sit (facing the front of the bench)
+      PRISON.sits.push({ x: PX + x + lx * c + lz * sn, z: PZ + z - lx * sn + lz * c, yaw: r, pose: 'sit', rest: true }); }
+  };
+  bench(-8, -3, 0); bench(8, -3, 0); bench(-14, 6, Math.PI / 2); bench(14, 6, -Math.PI / 2);
+  for (const [x, z] of [[-6, 10], [6, 10]]) {
+    box(1.8, 0.08, 0.85, wood, x, 0.76, z, g); box(0.1, 0.72, 0.6, metal, x, 0.38, z, g);
+    for (const s of [-1, 1]) box(1.8, 0.06, 0.28, wood, x, 0.45, z + s * 0.7, g);
+    solid(g, x, z, 0.9, 0.85, 0.8);
+  }
+  box(0.4, 0.45, 1.3, 0x2a2a2a, 14, 0.23, -8, g); box(1.8, 0.05, 0.05, 0x8a8a8a, 14, 1.0, -8.4, g);   // weight bench and a barbell
+  for (const s of [-0.75, 0.75]) box(0.08, 0.45, 0.45, 0x1a1a1a, 14 + s, 1.0, -8.4, g);
+  for (const s of [-0.6, 0.6]) box(0.06, 0.9, 0.06, 0x8a8a8a, 14 + s, 0.5, -8.4, g);
+  solid(g, 14, -8, 0.3, 0.65, 0.47);
+  for (const [x, z] of [[-12, 0], [12, 0]]) { box(0.2, 7, 0.2, metal, x, 3.5, z, g); box(0.9, 0.3, 0.45, 0x2a2a2a, x, 7.05, z, g); obstacles.push({ x: PX + x, z: PZ + z, r: 0.2 }); }
+  if (!BEFORE) {   // the apocalypse: mess everywhere
+    for (let i = 0; i < 10; i++) box(rand(0.3, 0.9), 0.05, rand(0.3, 0.9), pick([0xdcd8c8, 0xd8661c, 0x5a3a2a]), rand(-18, 18), 0.1, rand(-18, 16), g).rotation.y = rand(0, 3);
+  }
+  // outside: a sign by the road and a prison van
+  addSign(PX - PH - 10, PZ + 6.5, BEFORE ? 'STATE\nPRISON' : 'PRISON\nKEEP OUT', '#222', Math.PI / 2);
+  addSign(CITY + 12, 6.5, 'PRISON\n→', '#222', Math.PI / 2);
+  if (BEFORE) addCar(PX - PH - 7, PZ - 9, 0, 'van', false, 0xf0f0f0);
+  else addCar(PX - PH - 9, PZ - 7, rand(0, 6), 'van');
+}
+function inPrisonArea(x, z, m = 0) { return cheb(x - PRISON.x, z - PRISON.z) < PRISON.h + m; }
+occupied.push({ x: PRISON.x, z: PRISON.z, r: PRISON.h * 1.5 });
+addPrison();
 for (const [x, z] of [[150, 140], [-210, 190], [230, -200]]) { occupied.push({ x, z, r: 8 }); addWaterTower(x, z); }
 let houses = 0;
 for (let t = 0; t < 300 && houses < 30; t++) { const s = findSpot(8); if (s && addHouse(...s)) houses++; }
@@ -2285,6 +2418,7 @@ for (let i = 0; i < 120; i++) {
 function grassy(x, z, roadGap) {
   if (roadDist(x, z) < roadGap) return false;
   if (mountainAt(x, z) > 0.2) return false;   // no grass on the rocky mountains
+  if (inPrisonArea(x, z, 1)) return false;    // (or on the concrete in the prison)
   if (!inCity(x, z, 3)) return true;
   return parkRects.some(p => Math.abs(x - p.x) < p.h && Math.abs(z - p.z) < p.h && Math.abs(x - p.x) > 1.4 && Math.abs(z - p.z) > 1.4 && Math.hypot(x - p.x, z - p.z) > 3.6);
 }
@@ -2473,7 +2607,7 @@ const LOOK_OPTIONS = {
   hair:   [0x2a1a0a, 0x4a2c12, 0x8a5a2a, 0xe0c060, 0xb83a1a, 0x1a1a1a, 0xd060b0, 0xd8d8d8, 0x2e86de, 0x27ae60, 0xe67e22],
   eyes:   [0x2a3a5a, 0x4a2c12, 0x3a7a3a, 0x3a8acf, 0x6a6a6a, 0x8a4ab0, 0xb02a2a],
   shirt:  [0x2e86de, 0xc0392b, 0x27ae60, 0xf1c40f, 0x8e44ad, 0xe67ea8, 0xecf0f1, 0x333333, 0xe67e22, 0x16a085, 0x6d4c2f, 0x34495e],
-  pants:  [0x34495e, 0x3b5b8a, 0x5a4632, 0x222222, 0x7a7a7a, 0x8e44ad, 0xc06a8a, 0x27ae60, 0xc0392b, 0xd2b48c, 0xecf0f1],
+  pants:  [0x34495e, 0x3b5b8a, 0x5a4632, 0x222222, 0x7a7a7a, 0x8e44ad, 0xc06a8a, 0x27ae60, 0xc0392b, 0xd2b48c, 0xecf0f1, 0xe67e22],
   bag:    [0x6d4c2f, 0x2a5a8a, 0xc0392b, 0x3a6a3a, 0xe67ea8, 0x222222, 0xf1c40f, 0x8e44ad, 0xe67e22, 0x7a7a7a],
   accent: PALETTE, hatColor: PALETTE, shoeColor: PALETTE, gloveColor: PALETTE,
 };
@@ -2796,16 +2930,22 @@ function animateFace(head, dt, worried, chewing = false, opt = null) {
   bL.rotation.z = f.worry * 0.5 - f.angry * 0.45; bR.rotation.z = -bL.rotation.z;   // worried: inner ends up. Angry: inner ends down
   bL.position.y = bR.position.y = 0.44 - f.worry * 0.005 - f.angry * 0.02;
 }
-function applyLook() {
-  dressUp({ upper, head, armL, armR, legL, legR }, look, playerMat);
+// prison clothes: an orange jumpsuit (your own face and hair)
+let prisonClothes = false;
+const prisonLook = L => Object.assign({}, L, { top: 1, shirt: 8, pattern: 0, neck: 0, bottom: 0, pants: 11, shoes: 0, shoeColor: 9, pack: 0, hat: 0, gloves: 0, glasses: L.glasses === 3 || L.glasses === 5 ? 0 : L.glasses });
+function wearLook(L) {
+  dressUp({ upper, head, armL, armR, legL, legR }, L, playerMat);
   // the first person arm: same sleeve and gloves as your character
   for (const o of [...fpArm.children]) if (o.isMesh) { fpArm.remove(o); o.geometry.dispose(); }
-  const C = k => LOOK_OPTIONS[k][look[k] % LOOK_OPTIONS[k].length];
-  const len = 0.8, sl = len * sleeveOf(look) / 0.9, gl = len * gloveOf(look) / 0.9, sk = len - sl - gl;
+  const C = k => LOOK_OPTIONS[k][L[k] % LOOK_OPTIONS[k].length];
+  const len = 0.8, sl = len * sleeveOf(L) / 0.9, gl = len * gloveOf(L) / 0.9, sk = len - sl - gl;
   if (sl) box(0.17, 0.17, sl, C('shirt'), 0, 0, 0.4 - sl / 2, fpArm);
   if (sk > 0) box(0.16, 0.16, sk, C('skin'), 0, 0, 0.4 - sl - sk / 2, fpArm);
   if (gl) box(0.18, 0.18, gl, C('gloveColor'), 0, 0, -0.4 + gl / 2, fpArm);
   fpArm.traverse(o => o.castShadow = false);
+}
+function applyLook() {
+  wearLook(prisonClothes ? prisonLook(look) : look);
   localStorage.setItem('zs-look', JSON.stringify(look));
   sayHello();   // playing together: show the others your new look
 }
@@ -3364,12 +3504,13 @@ const OUTFITS = [
   { name: 'Chef',      shirt: [0xf5f5f5],                     pants: 0x222222, hat: 'chef', apron: true },
   { name: 'Camper',    shirt: [0x3d6b35, 0x6b4a35],           pants: 0x6b5a3a, hat: 'beanie', backpack: true },
 ];
+const PRISONER = { name: 'Prisoner', shirt: [0xd8661c], pants: 0xd8661c };   // (only the zombies at the prison)
 const zombies = [];
 const EYE_MAT = new THREE.MeshBasicMaterial({ color: 0xff3020 });
 const EYE_GEO = mergeGeometries([new THREE.BoxGeometry(0.12, 0.1, 0.02).translate(-0.13, 0.35, 0.31), new THREE.BoxGeometry(0.12, 0.1, 0.02).translate(0.13, 0.35, 0.31)]);
 
-function makeZombie() {
-  const o = pick(OUTFITS), skin = pick(SKINS), shirt = pick(o.shirt);
+function makeZombie(outfit) {
+  const o = outfit || pick(OUTFITS), skin = pick(SKINS), shirt = pick(o.shirt);
   // zombies are TOUGH: they take several hits, see you from further away and walk faster
   const z = { mats: [], hp: Math.floor(rand(5, 8)), dmg: 12, dead: false, deadT: 0, angry: false, sight: rand(28, 40), speed: rand(2.7, 4.3),
               wanderT: 0, wx: 0, wz: 0, kx: 0, kz: 0, walkT: rand(0, 6), attackCd: 0, attackAnim: 0, flash: 0, recoil: 0 };
@@ -3472,7 +3613,7 @@ function addZombie(seed, id, x, y, zz, rot) {
   const real = Math.random;
   Math.random = seeded(seed);
   let z;
-  try { z = makeZombie(); } finally { Math.random = real; }
+  try { z = makeZombie(inPrisonArea(x, zz, 6) ? PRISONER : null); } finally { Math.random = real; }
   Object.assign(z, { id, seed, atkN: 0, hitN: 0, voice: 0.8 + (seed % 997) / 997 * 0.45 });   // same voice for everyone
   z.root.position.set(x, y, zz); z.root.rotation.y = rot;
   scene.add(z.root);
@@ -4459,6 +4600,10 @@ function restart(first = false) {
   } else player.position.set(0, groundAt(0, 0), 0);
   vel.set(0, 0, 0);
   if (fresh && !BEFORE) for (let i = 0; i < 6; i++) spawnZombie();   // (no zombies yet before the outbreak)
+  if (fresh && !BEFORE) for (let i = 0; i < 6; i++) {   // the prisoners at the prison turned into zombies too
+    const x = PRISON.x + rand(-18, 18), z = PRISON.z + rand(-18, 14);
+    addZombie(Math.floor(Math.random() * 2147483646) + 1, `${MP.on ? MP.id : 0}.${++net.zid}`, x, groundAt(x, z), z, rand(0, 6.28));
+  }
   // you start with a baseball bat and 2 apples
   slots = new Array(9).fill(null);
   slots[0] = { type: 'bat', count: 1 };
@@ -4819,6 +4964,9 @@ function update(dt) {
       const cx = clamp(lx, -room.hw + 0.3, room.hw - 0.3), cz = clamp(lz, -room.hd + 0.3, room.hd - 0.3);
       want.x = room.x + cx * c + cz * s; want.z = room.z - cx * s + cz * c;
       want.y = Math.min(want.y, ceilingAbove(want.x, want.z, player.position.y) - 0.2);
+    } else {
+      const P = player.position, b = camBoxes.find(b => P.x > b.x0 && P.x < b.x1 && P.z > b.z0 && P.z < b.z1);
+      if (b) { want.x = clamp(want.x, b.x0, b.x1); want.z = clamp(want.z, b.z0, b.z1); }
     }
     if (room !== lastRoom) snapCamera = true;   // jump the camera straight in/out when you go through a door
     lastRoom = room;
@@ -5568,6 +5716,7 @@ function pay() {
 // ---------- you walked out without paying! ----------
 function stoleFrom(sh) {
   const items = cart.items.slice(), owed = cart.owed;
+  if (jail) return;
   cart.shop = null; cart.owed = 0; cart.items = []; showCart();
   wanted = { shop: sh, items, owed, t: 0, carT: 3.5, phase: 'call', lostT: 0, shoutT: 0, why: 'theft' };
   const k = sh.keeper;
@@ -5603,9 +5752,8 @@ function caught(byKeeper) {
   if (byKeeper) {
     showMsg('😤 The shopkeeper caught you and took the stuff back!', 4000);
   } else {
-    const fine = Math.min(money, Math.max(500, w.owed * 2));
-    addMoney(-fine);
-    showMsg(`🚓 BUSTED! The police took ${back ? 'back the stolen stuff' : 'you aside'}${fine ? ` and you paid a ${money$(fine)} fine` : ''}.`, 5000);
+    showMsg(`🚓 BUSTED! ${back ? 'The police took back the stolen stuff. ' : ''}You're going to prison!`, 4000);
+    sendToPrison();
   }
   // the people watching react
   for (const p of people) if (Math.hypot(p.x - player.position.x, p.z - player.position.z) < 25 && Math.random() < 0.4 && p.act !== 'sleep')
@@ -5665,8 +5813,10 @@ function runAfter(c, speed, dt) {   // chase you (around walls and through doors
   if (d > 0.05) {
     const v = new THREE.Vector3(c.x + dx / d * Math.min(d, speed * dt), c.y, c.z + dz / d * Math.min(d, speed * dt));
     collide(v, 0.3, c.y);
+    c.moving = Math.hypot(v.x - c.x, v.z - c.z) > speed * dt * 0.3;   // (pushed against a wall: not really running)
     c.x = v.x; c.z = v.z; c.yaw = Math.atan2(dx, dz);
-  }
+  } else c.moving = false;
+  c.hx = dx; c.hz = dz;   // (turn to face where you're running!)
   c.y = playerGround(c.x, c.z, c.y + 0.4);
   return Math.hypot(P.x - c.x, P.z - c.z) < 1.0 && Math.abs(P.y - c.y) < 1.6;
 }
@@ -5911,6 +6061,7 @@ function updateBefore(dt) {
     if (!c.active || c.mode !== 'return' || !dt) continue;
     const t = navTarget(c, pc.x, pc.z, null);
     const dx = t.x - c.x, dz = t.z - c.z, d = Math.hypot(dx, dz);
+    c.moving = d > 0.05; c.hx = dx; c.hz = dz;
     if (d > 0.05) { c.x += dx / d * Math.min(d, 2.5 * dt); c.z += dz / d * Math.min(d, 2.5 * dt); c.yaw = Math.atan2(dx, dz); }
     c.y = playerGround(c.x, c.z, c.y + 0.4);
     if (Math.hypot(c.x - pc.x, c.z - pc.z) < 1.6) { c.active = false; c.root.visible = false; if (c.bubble) c.bubble.visible = false; }
@@ -5923,14 +6074,15 @@ function updateBefore(dt) {
     animatePerson(p, dt, cam);
   }
   for (const c of police.cops) if (c.active) animatePerson(c, dt, cam);
+  updatePrison(dt);
 }
 
 function updatePerson(p, dt, h) {
   const P = player.position;
   p.sayT -= dt; p.talkT -= dt; p.greetT -= dt; p.chatCool -= dt; p.angryT -= dt; p.scaredT -= dt; p.fleeT = Math.max(0, p.fleeT - dt);
   p.happyT = (p.happyT || 0) - dt;
-  p.moving = false;
   if (p.mode === 'chase') return;   // (the chase is run in updateBefore)
+  p.moving = false;
   // ---- check the time now and then: time to go to work? home? to bed? ----
   p.checkT -= dt;
   if (p.checkT <= 0 && p.fleeT <= 0) {
@@ -6072,14 +6224,15 @@ function animatePerson(p, dt, cam) {
   else if (p.hx || p.hz) R.rotation.y += wrapAngle(Math.atan2(p.hx, p.hz) - R.rotation.y) * Math.min(1, dt * 8);
   R.rotation.x = pose === 'lie' ? -Math.PI / 2 : 0;
   const run = p.fleeT > 0 || p.mode === 'chase';
-  const moving = p.moving || (p.mode === 'chase');
+  const moving = !!p.moving;
   p.walkAmp = ease(p.walkAmp, moving ? (run ? 1.05 : 0.6) : 0, 10, dt);
   if (moving) p.walkT += dt * (run ? 13 : 7.5);
   const swing = Math.sin(p.walkT) * p.walkAmp;
-  if (pose === 'sit') {          // sitting at a desk, typing
+  if (pose === 'sit') {          // sitting at a desk, typing (or on a bench, hands on the knees)
     p.legL.rotation.set(-Math.PI / 2, 0, 0.05); p.legR.rotation.set(-Math.PI / 2, 0, -0.05);
-    const tap = Math.sin(performance.now() * 0.02 + p.pitch * 9) * 0.06;
-    p.armL.rotation.set(-1.15 + tap, 0, 0.15); p.armR.rotation.set(-1.15 - tap, 0, -0.15);
+    const tap = p.spot.rest ? 0 : Math.sin(performance.now() * 0.02 + p.pitch * 9) * 0.06;
+    if (p.spot.rest) { p.armL.rotation.set(-0.75, 0, 0.1); p.armR.rotation.set(-0.75, 0, -0.1); }
+    else { p.armL.rotation.set(-1.15 + tap, 0, 0.15); p.armR.rotation.set(-1.15 - tap, 0, -0.15); }
     p.upper.rotation.x = 0.1;
   } else if (pose === 'lie') {   // in bed: arms by their sides, breathing
     p.legL.rotation.set(0, 0, 0); p.legR.rotation.set(0, 0, 0);
@@ -6090,6 +6243,10 @@ function animatePerson(p, dt, cam) {
     const talkArm = p.talkT > 0 && !moving ? Math.sin(performance.now() * 0.006) * 0.25 - 0.35 : 0;   // waving their hands while talking
     const angryArm = p.angryT > 0 && !moving ? -0.9 + Math.sin(performance.now() * 0.012) * 0.3 : 0;  // shaking a fist
     p.armL.rotation.set(-swing, 0, -0.06); p.armR.rotation.set(angryArm || talkArm || swing, 0, 0.06);
+    if (p.hitT > 0) p.armR.rotation.set(-1.7 + p.hitT * 2, 0, 0.1);                    // a guard grabbing you
+    if (p.mode === 'stay' && p.spot && p.spot.hoop) {                                   // shooting hoops: both arms go up... and down
+      const k = Math.max(0, Math.sin(performance.now() * 0.0025 + p.pitch * 7)); p.armL.rotation.set(-k * 2.9, 0, -0.1); p.armR.rotation.set(-k * 2.9, 0, 0.1);
+    }
     p.upper.rotation.x = ease(p.upper.rotation.x, run ? 0.18 : 0, 10, dt);
   }
   if (d < 22) animateFace(p.head, dt, p.scaredT > 0 || p.fleeT > 0, p.talkT > 0,
@@ -6105,7 +6262,7 @@ function pushFromBefore(p, r) {
     if (ex < ez) { const k = Math.sign(f) || 1; p.x += c.hx * ex * k; p.z += c.hz * ex * k; }
     else { const k = Math.sign(s) || 1; p.x += c.hz * ez * k; p.z -= c.hx * ez * k; }
   }
-  for (const q of [...people, ...police.cops]) {
+  for (const q of [...people, ...police.cops, ...prisonFolk()]) {
     if (!q.root.visible || Math.abs(p.y - q.y) > 1.6 || (q.spot && q.spot.pose === 'lie' && q.mode === 'stay')) continue;
     const dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz), min = r + 0.3;
     if (d < min && d > 0.001) { p.x += dx / d * (min - d); p.z += dz / d * (min - d); }
@@ -6115,7 +6272,7 @@ function pushFromBefore(p, r) {
 function hitPerson(fx, fz, reach) {
   const P = player.position;
   let best = null, bestD = 1e9;
-  for (const p of [...people, ...police.cops]) {
+  for (const p of [...people, ...police.cops, ...prisonFolk()]) {
     if (!p.root.visible) continue;
     const dx = p.x - P.x, dz = p.z - P.z, d = Math.hypot(dx, dz);
     if (d > reach + 0.3 || Math.abs(p.y - P.y) > 2.2) continue;
@@ -6124,6 +6281,12 @@ function hitPerson(fx, fz, reach) {
   if (!best) return false;
   showMsg('😠 "Hey! Stop that!"', 2000);
   best.angryT = 4;
+  if (best.role === 'guard') {   // hitting a guard: more time in prison (or straight into prison!)
+    if (jail) { jail.t += 30; say(best, "That's it! 30 more seconds for you!", 2.8, true); showMsg('⛓ +30 seconds in prison!', 2500); }
+    else { say(best, "You're under arrest!", 2.5, true); sendToPrison(); }
+    return true;
+  }
+  if (best.role === 'inmate') { say(best, pick(['Hey! Watch it!', 'You wanna fight?!', 'Ow! What was that for?']), 2.2, true); best.hx = P.x - best.x; best.hz = P.z - best.z; best.waitT = 3; return true; }
   if (best.role === 'police') {   // hitting a police officer is a REALLY bad idea
     say(best, "You're under arrest!", 2.5, true);
     if (!wanted) { wanted = { shop: null, items: [], owed: 500, t: 0, carT: 0, phase: 'foot', lostT: 0, why: 'hit' }; for (const c of police.cops) if (c.active) { c.mode = 'chase'; c.angryT = 99; } }
@@ -6141,6 +6304,295 @@ function hitPerson(fx, fz, reach) {
   say(best, pick(['OUCH!', 'Hey! Stop that!', 'Help! Help!']), 1.8, true);
   return true;
 }
+// =====================================================================
+//  THE PRISON (before the outbreak): guards, prisoners, and a gate that only opens now and then.
+//  Get caught by the police and you end up here. Serve your time... or try to escape!
+// =====================================================================
+const prison = { gate: null, guards: [], inmates: [], alarmT: 0, gateT: rand(45, 70), openT: 0 };
+let jail = null;   // you're in prison: { t: seconds left, chase: is someone after you? }
+const PL = (x, z) => ({ x: PRISON.x + x, z: PRISON.z + z });   // a spot in the prison, measured from its middle
+const GATE_IN = PL(-PRISON.h + 2.2, 0), GATE_OUT = PL(-PRISON.h - 2.8, 0);
+const GUARD_LOOK = { top: 6, shirt: 7, pattern: 0, accent: 9, neck: 4, bottom: 0, pants: 3, shoes: 1, shoeColor: 11, hat: 1, hatColor: 11, pack: 0, gloves: 0, beard: 0, cheeks: 0 };
+const INMATE_LOOK = { top: 1, shirt: 8, pattern: 0, neck: 0, bottom: 0, pants: 11, shoes: 0, shoeColor: 9, pack: 0, gloves: 0, cheeks: 0, glasses: 0 };
+const INMATE_CHAT = ["I didn't do it!", 'Two more years...', 'The food here is terrible.', 'Wanna play basketball?', 'I miss my dog.', 'Shh, the guard is watching.',
+  "I'm getting out of here one day.", 'Nice day for the yard.', 'What are you in for?', 'They said the wall is being fixed...', 'Pass the ball!', 'Mm-hmm.', 'Same old, same old.'];
+function prisonPerson(base, extra) {
+  const L = Object.assign(randomPersonLook(), base);
+  const p = Object.assign(makePerson(L), { x: 0, y: 0, z: 0, yaw: 0, hx: 0, hz: 0, walkT: rand(0, 6), walkAmp: 0, sayT: 0, talkT: 0, angryT: 0, scaredT: 0, fleeT: 0,
+    pitch: L.girl ? rand(1.15, 1.4) : rand(0.8, 1.05), mode: 'stay', act: 'work', spot: null, inside: null, home: null, moving: false, waitT: rand(1, 5), path: [], snoreT: rand(0, 4), greetT: rand(5, 20) }, extra);
+  p.root.visible = false;
+  return p;
+}
+if (BEFORE) {
+  // the gate: bars that slide open along the outside of the wall
+  const gp = gatePanel(), mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const mesh = bakeWorld(gp, mat); mesh.position.set(PRISON.x - PRISON.h - 0.45, 0, PRISON.z); scene.add(mesh);
+  const o = { box: true, x: PRISON.x - PRISON.h - 0.45, z: PRISON.z, hw: 0.25, hd: 4.4, rot: 0, top: 4.7 };
+  obstacles.push(o);
+  prison.gate = { mesh, o, open: 0, want: 0 };
+  // guards: two at the gate, one walking around the yard, and one up in each tower
+  const guardLook = () => Object.assign({}, GUARD_LOOK, { glasses: Math.random() < 0.35 ? 2 : 0 });
+  for (const s of [-1, 1]) prison.guards.push(prisonPerson(guardLook(), { role: 'guard', kind: 'gate', post: Object.assign(PL(-PRISON.h + 2.6, s * 5.8), { yaw: Math.PI / 2 }) }));
+  prison.guards.push(prisonPerson(guardLook(), { role: 'guard', kind: 'patrol', post: Object.assign(PL(-16, -12), { yaw: 0 }), loop: [PL(-16, -12), PL(16, -12), PL(16, 15), PL(-16, 15)], li: 0 }));
+  for (const t of PRISON.towers) prison.guards.push(prisonPerson(guardLook(), { role: 'guard', kind: 'tower', post: Object.assign({ x: t.x, z: t.z, y: t.y }, { yaw: Math.atan2(PRISON.x - t.x, PRISON.z - t.z) }), look0: rand(0, 6) }));
+  for (const gd of prison.guards) {
+    gd.spot = { pose: 'stand' }; gd.x = gd.post.x; gd.z = gd.post.z; gd.y = gd.post.y || 0.075; gd.yaw = gd.post.yaw;
+    if (gd.kind === 'patrol') gd.mode = 'walk';
+  }
+  // 10 prisoners in orange (bed 0 and 1 are in your cell)
+  for (let i = 0; i < 10; i++) {
+    const p = prisonPerson(Object.assign({}, INMATE_LOOK, Math.random() < 0.3 ? { hat: 2, hatColor: 10 } : {}), { role: 'inmate', bed: PRISON.beds[i + 2], cell: PRISON.cells[PRISON.beds[i + 2].cell], mode: 'walk', act: 'yard' });
+    Object.assign(p, PL(rand(-15, 15), rand(-15, 12))); p.y = 0.075;
+    prison.inmates.push(p);
+  }
+}
+const prisonFolk = () => [...prison.guards, ...prison.inmates];
+const yardSpot = () => { for (;;) { const q = PL(rand(-19, 19), rand(-19, 17)); if (!PRISON.towers.some(t => Math.hypot(t.x - q.x, t.z - q.z) < 2.5) && Math.hypot(q.x - (PRISON.x - 20), q.z - (PRISON.z - 10)) > 2.8) return q; } };
+const nearestGuard = (P, kinds = ['gate', 'patrol']) => prison.guards.filter(g => kinds.includes(g.kind)).reduce((a, b) => !a || dist2(b, P) < dist2(a, P) ? b : a, null);
+
+// walls are in the way: go round them, through the gate
+function prisonNav(c, tx, tz) {
+  const cin = inPrisonArea(c.x, c.z), tin = inPrisonArea(tx, tz);   // (inside or outside the middle of the wall)
+  if (cin && !tin) return Math.abs(c.z - PRISON.z) < 3 && c.x < GATE_IN.x + 0.6 ? GATE_OUT : GATE_IN;
+  if (cin) return { x: tx, z: tz };
+  if (tin) {   // going in: round the walls to the gate, then in
+    if (Math.abs(c.z - PRISON.z) < 3 && c.x > GATE_OUT.x - 0.6) return GATE_IN;
+    tx = GATE_OUT.x; tz = GATE_OUT.z;
+  }
+  // both outside: if the walls are in between, run round a corner
+  const crosses = (ax, az, bx, bz) => {   // does the straight line from a to b go through the walls? (not counting right where you stand)
+    const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / 0.7);
+    for (let k = 1; k < n; k++) { const s = k / n; if (s * L < 1.2 || (1 - s) * L < 1.2) continue; if (inPrisonArea(ax + (bx - ax) * s, az + (bz - az) * s, 0.4)) return true; }
+    return false;
+  };
+  if (!crosses(c.x, c.z, tx, tz)) return { x: tx, z: tz };
+  // right next to the wall? first step away from it
+  const lx = c.x - PRISON.x, lz = c.z - PRISON.z;
+  if (cheb(lx, lz) < PRISON.h + 1.5) return Math.abs(lx) >= Math.abs(lz) ? { x: PRISON.x + Math.sign(lx) * (PRISON.h + 2.2), z: c.z } : { x: c.x, z: PRISON.z + Math.sign(lz) * (PRISON.h + 2.2) };
+  // the shortest way round the corners (a tiny map: where you are, the 4 corners, where you want to go)
+  const m = PRISON.h + 3.5, pts = [{ x: c.x, z: c.z }, ...CORNERS.map(([sx, sz]) => PL(sx * m, sz * m)), { x: tx, z: tz }];
+  const best = pts.map(() => 1e9), from = pts.map(() => -1), done = pts.map(() => false);
+  best[0] = 0;
+  for (;;) {
+    let i = -1; for (let k = 0; k < pts.length; k++) if (!done[k] && best[k] < 1e9 && (i < 0 || best[k] < best[i])) i = k;
+    if (i < 0) break;
+    done[i] = true;
+    for (let k = 0; k < pts.length; k++) {
+      if (done[k] || crosses(pts[i].x, pts[i].z, pts[k].x, pts[k].z)) continue;
+      const d = best[i] + Math.hypot(pts[k].x - pts[i].x, pts[k].z - pts[i].z);
+      if (d < best[k]) { best[k] = d; from[k] = i; }
+    }
+  }
+  let k = pts.length - 1;
+  if (from[k] < 0) return { x: tx, z: tz };
+  while (from[k] > 0) k = from[k];
+  return pts[k];
+}
+function moveTo(p, t, speed, dt, solidOK = true) {   // walk (or run) towards t; returns true when there
+  const dx = t.x - p.x, dz = t.z - p.z, d = Math.hypot(dx, dz);
+  p.hx = dx; p.hz = dz;
+  if (d < 0.15) { p.moving = false; return true; }
+  const step = Math.min(d, speed * dt);
+  const v = new THREE.Vector3(p.x + dx / d * step, p.y, p.z + dz / d * step);
+  if (solidOK) collide(v, 0.3, p.y);
+  p.moving = Math.hypot(v.x - p.x, v.z - p.z) > step * 0.3;   // (pushed against a wall: not really walking)
+  p.x = v.x; p.z = v.z;
+  p.y = playerGround(p.x, p.z, p.y + 0.4);
+  return false;
+}
+
+// ---------- you're going to prison ----------
+const fadeEl = Object.assign(document.createElement('div'), { id: 'fade' });
+fadeEl.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:50;display:flex;align-items:center;justify-content:center;color:#fff;font:bold 28px "Segoe UI",Arial,sans-serif;text-align:center;padding:20px';
+document.body.appendChild(fadeEl);
+let fading = null;   // { t, dur, text, mid (what happens when it's all black), done }
+function fadeOut(text, dur, mid) { fading = { t: 0, dur, mid, done: false }; fadeEl.textContent = text; }
+function updateFade(dt) {
+  if (!fading) return;
+  const f = fading; f.t += dt;
+  fadeEl.style.opacity = String(clamp(Math.min(f.t / 0.6, (f.dur - f.t) / 0.6), 0, 1));
+  if (!f.done && f.t >= f.dur / 2) { f.done = true; f.mid(); }
+  if (f.t >= f.dur) { fading = null; fadeEl.style.opacity = '0'; }
+}
+function putInCell() {
+  const c = PRISON.cells[0];
+  player.position.set(c.stand.x, 0.1, c.stand.z); vel.set(0, 0, 0);
+  camYaw = 0;   // looking out through the bars
+  player.rotation.y = Math.PI;
+}
+function sendToPrison() {
+  fadeOut('🚓 The police are taking you to prison...', 3.2, () => {
+    putInCell();
+    prisonClothes = true; wearLook(prisonLook(look));
+    jail = { t: 120, chase: null, free: false, backT: 0 };
+    prison.gate.want = 0; prison.openT = 0;
+    setTimeout(() => showMsg('⛓ You\'re in prison for 2 minutes! Behave... or find a way to escape. (The guards are fast!)', 6000), 1700);
+    const g = nearestGuard(player.position);
+    if (g) setTimeout(() => say(g, 'Welcome to State Prison. No funny business!', 3.5), 2200);
+    for (const p of prison.inmates) if (dist2(p, player.position) < 15 && Math.random() < 0.5) setTimeout(() => say(p, pick(['New guy, huh?', 'Welcome to the yard.', 'What are you in for?', 'Hey, new kid!'])), rand(2500, 5000));
+  });
+}
+function leavePrison(text) {   // free! (or escaped): take off the orange clothes
+  jail = null; prisonClothes = false; wearLook(look); showCart();
+  showMsg(text, 5000);
+  for (const g of prison.guards) if (g.mode === 'chase') guardGiveUp(g);
+}
+function startEscape() {
+  jail.chase = { t: 0 };
+  prison.alarmT = 40; prison.gate.want = 1;
+  showMsg('🚨 ESCAPE! The guards are after you! RUN!', 4000);
+  for (const g of prison.guards) {
+    g.angryT = 99;
+    if (g.kind === 'tower') { setTimeout(() => say(g, pick(['ESCAPE! ESCAPE!', 'STOP RIGHT THERE!', 'Prisoner on the run!']), 2.5, true), rand(0, 800)); continue; }
+    g.mode = 'chase'; g.react = rand(0.4, 1.0);
+  }
+  for (const p of prison.inmates) if (Math.random() < 0.6) setTimeout(() => say(p, pick(['Go! Go! Go!', 'RUN!!', "He's escaping!", 'Woo-hoo!', 'Take me with you!']), 2, true), rand(300, 2500));
+}
+function guardGiveUp(g) { g.mode = 'return'; g.angryT = 0; }
+function caughtByGuard(g) {
+  const P = player.position, dx = P.x - g.x, dz = P.z - g.z, d = Math.hypot(dx, dz) || 1;
+  g.hitT = 0.4;
+  say(g, pick(['Gotcha!', 'Back to your cell!', 'Nice try!', 'Not so fast!']), 2.5, true);
+  hurt(15, dx / d, dz / d);
+  jail.chase = null; jail.t += 30;
+  for (const o of prison.guards) if (o.mode === 'chase') guardGiveUp(o);
+  if (dead) return;
+  fadeOut('👮 The guards drag you back to your cell... (+30 seconds)', 2.6, () => { putInCell(); prison.gate.want = 0; prison.alarmT = 0; });
+}
+
+// ---------- every frame ----------
+function updatePrison(dt) {
+  if (!BEFORE) return;
+  const P = player.position, cam = camera.position, h = clockH();
+  updateFade(dt);
+  const near = jail || Math.hypot(P.x - PRISON.x, P.z - PRISON.z) < 130;
+  if (!near && !prisonFolk().some(p => p.root.visible)) return;
+  // the gate: opens now and then (a delivery), for the guards when someone escapes, and when you've done your time
+  const gate = prison.gate;
+  prison.gateT -= dt; prison.openT -= dt;
+  if (prison.gateT <= 0) {
+    prison.gateT = rand(50, 80); prison.openT = 9; gate.want = 1;
+    if (jail && inPrisonArea(P.x, P.z)) showMsg('🔔 BZZZT! The gate is opening...', 2500);
+    Sound.alarm({ x: gate.o.x, y: 1, z: gate.o.z });
+  }
+  const chasing = prison.guards.some(g => g.mode === 'chase' || (g.mode === 'return' && !inPrisonArea(g.x, g.z)));
+  if (prison.openT <= 0 && !chasing && !(jail && jail.free)) gate.want = 0;
+  const was = gate.open;
+  gate.open = gate.want ? Math.min(1, gate.open + dt / 4) : Math.max(0, gate.open - dt / 4);
+  gate.mesh.position.z = PRISON.z + gate.open * 8.9;
+  gate.o.off = gate.open > 0.55;
+  if (was > 0.55 && gate.open <= 0.55 && Math.abs(P.x - gate.o.x) < 0.8 && Math.abs(P.z - gate.o.z) < 4.5) P.x = gate.o.x + (P.x < gate.o.x ? -0.8 : 0.8);   // (don't get stuck in the gate)
+  // the alarm bell
+  if (prison.alarmT > 0) { const k = Math.floor(prison.alarmT); prison.alarmT -= dt; if (Math.floor(prison.alarmT) !== k && k % 2 === 0) Sound.alarm({ x: PRISON.x, y: 4, z: PRISON.z }); }
+
+  // ---------- you, in prison ----------
+  if (jail) {
+    const inside = inPrisonArea(P.x, P.z, 0.4);
+    if (!jail.free && !jail.chase && inside) {
+      jail.t -= dt;
+      if (jail.t <= 0) {
+        jail.free = true; gate.want = 1;
+        showMsg("✅ You've served your time! Walk out of the gate: you're free.", 5000);
+        const g = nearestGuard(P); if (g) say(g, "You're free to go. Stay out of trouble!", 3);
+      }
+    }
+    if (jail.free && !inPrisonArea(P.x, P.z, 3)) leavePrison('👕 You changed back into your own clothes. Free at last!');
+    else if (!jail.free && !jail.chase && !inside && !fading) startEscape();
+    if (jail && jail.chase) {
+      jail.chase.t += dt;
+      const far = cheb(P.x - PRISON.x, P.z - PRISON.z) > PRISON.h + 75;
+      const close = prison.guards.some(g => g.mode === 'chase' && dist2(g, P) < 30);
+      if (far && !close) leavePrison('🎉 You ESCAPED from prison! You threw away the orange clothes.');
+      else if (jail.chase.t > 90) { leavePrison('🎉 The guards gave up looking for you. You escaped!'); }
+    }
+  }
+  if (jail) {
+    cartEl.style.display = '';
+    cartEl.textContent = jail.free ? '⛓ Free! Walk out of the gate' : jail.chase ? '🚨 ESCAPING!' : '⛓ Free in ' + formatTime(Math.max(0, jail.t));
+  }
+
+  // ---------- the guards ----------
+  for (const g of prison.guards) {
+    g.sayT -= dt; g.talkT -= dt; g.angryT -= dt; g.greetT -= dt; g.hitT = (g.hitT || 0) - dt;
+    g.moving = false;
+    if (g.kind === 'tower') {   // looking around, slowly
+      g.mode = 'stay'; g.y = g.post.y;
+      g.yaw = g.post.yaw + Math.sin(performance.now() * 0.00025 + g.look0) * 1.3;
+      if (jail && jail.chase) g.yaw = Math.atan2(P.x - g.x, P.z - g.z);
+    } else if (g.mode === 'chase') {
+      if ((g.react -= dt) > 0) { g.hx = P.x - g.x; g.hz = P.z - g.z; if (g.sayT <= 0) say(g, 'HEY! STOP!', 1.5, true); }
+      else {
+        moveTo(g, prisonNav(g, P.x, P.z), 8.6, dt);   // a bit faster than you can walk (but you can sprint...)
+        if (g.sayT <= 0 && Math.random() < dt * 0.5) say(g, pick(['STOP!', 'Get back here!', "You can't escape!", 'Freeze!']), 1.8, true);
+        if (jail && jail.chase && dist2(g, P) < 1.1 && Math.abs(P.y - g.y) < 1.6 && !fading) caughtByGuard(g);
+        if (cheb(g.x - PRISON.x, g.z - PRISON.z) > PRISON.h + 80) { say(g, 'Where did he go?!', 2.5); guardGiveUp(g); }
+      }
+    } else if (g.mode === 'return') {
+      if (moveTo(g, prisonNav(g, g.post.x, g.post.z), 2.6, dt)) { g.mode = g.kind === 'patrol' ? 'walk' : 'stay'; g.yaw = g.post.yaw; }
+    } else if (g.kind === 'patrol') {
+      g.mode = 'walk';
+      if (g.waitT > 0) g.waitT -= dt;
+      else if (moveTo(g, g.loop[g.li], 1.3, dt)) { g.li = (g.li + 1) % g.loop.length; g.waitT = rand(1, 4); }
+    } else { g.mode = 'stay'; g.yaw = g.post.yaw; g.x = g.post.x; g.z = g.post.z; }
+    // things guards say
+    if (jail && !jail.chase && g.kind !== 'tower' && g.sayT <= 0 && g.greetT <= 0 && dist2(g, P) < 2.6) { g.greetT = 20; say(g, pick(['Keep moving.', 'No funny business.', 'Back to the yard.', "I'm watching you."])); }
+    if (jail && !jail.chase && !jail.free && gate.open > 0.2 && g.kind === 'gate' && g.sayT <= 0 && Math.hypot(P.x - GATE_IN.x, P.z - GATE_IN.z) < 6) { say(g, 'Stay back from the gate!', 2.2, true); g.angryT = 2; }
+  }
+
+  // ---------- the prisoners ----------
+  const night = h >= 21.5 || h < 6.5;
+  for (const p of prison.inmates) {
+    p.sayT -= dt; p.talkT -= dt; p.angryT -= dt; p.greetT -= dt;
+    p.moving = false;
+    if (p.replyT > 0 && (p.replyT -= dt) <= 0) say(p, p.reply, 2.4);
+    const want = night ? 'sleep' : 'yard';
+    if (want !== p.act && !p.path.length) {   // time for bed (or to get up): walk to the cell / out of it
+      const c = p.cell, b = p.bed;
+      p.mode = 'walk'; p.spot = null;
+      p.path = want === 'sleep' ? [c.out, c.in, { x: b.x + 0.75, z: b.z - 0.4 }, Object.assign({ last: b }, b)] : [{ x: b.x + 0.75, z: b.z - 0.2, tp: true }, c.in, c.out];
+      p.act = want;
+    }
+    if (p.path.length) {   // walking somewhere
+      const t = p.path[0];
+      if (t.tp) { p.x = t.x; p.z = t.z; p.y = 0.075; p.path.shift(); continue; }
+      if (moveTo(p, t, 1.4, dt, false)) {
+        p.path.shift();
+        if (t.last) { p.mode = 'stay'; p.spot = t.last; p.x = t.last.x; p.z = t.last.z; p.y = t.last.y; p.yaw = t.last.yaw; }
+      }
+      continue;
+    }
+    if (p.act === 'sleep') {   // snoring
+      p.snoreT -= dt;
+      if (p.snoreT <= 0) { p.snoreT = 3.9; if (dist2(p, P) < 10 && Math.abs(p.y - P.y) < 2.5) { Sound.snore({ x: p.x, y: p.y, z: p.z }); say(p, 'Z z z . . .', 2.6, false, true); } }
+      continue;
+    }
+    // the yard: walk somewhere, stop, maybe sit on a bench, shoot some hoops or chat
+    if (p.mode === 'stay') {
+      if ((p.waitT -= dt) <= 0) { p.mode = 'walk'; p.spot = null; p.target = yardSpot(); }
+    } else {
+      if (!p.target) p.target = yardSpot();
+      if (p.waitT > 0) p.waitT -= dt;
+      else if (moveTo(p, p.target, 1.2, dt)) {
+        const t = p.target; p.target = null;
+        if (t.pose === 'sit') { p.mode = 'stay'; p.spot = t; p.yaw = t.yaw; p.y = 0.075; p.waitT = rand(8, 20); }
+        else if (t.hoop) { p.mode = 'stay'; p.spot = { pose: 'stand', hoop: true }; p.yaw = Math.atan2(PRISON.x - p.x, PRISON.z - 22.3 - p.z); p.waitT = rand(8, 15); }
+        else {
+          p.waitT = rand(2, 7);
+          const r = Math.random(), taken = s => prison.inmates.some(o => o.spot === s || o.target === s);
+          if (r < 0.25) { const s = PRISON.sits.find(s => !taken(s)); if (s) { p.target = s; p.waitT = 0; } }   // sit on a bench
+          else if (r < 0.4 && !prison.inmates.some(o => o.spot && o.spot.hoop || o.target && o.target.hoop)) { p.target = Object.assign(PL(rand(-1.5, 1.5), -17), { hoop: true }); p.waitT = 0; }   // basketball
+          else {   // anyone to talk to?
+            const o = prison.inmates.find(o => o !== p && o.act === 'yard' && !o.path.length && dist2(o, p) < 4 && o.sayT <= 0);
+            if (o && p.sayT <= 0) { p.hx = o.x - p.x; p.hz = o.z - p.z; o.hx = -p.hx; o.hz = -p.hz; say(p, pick(INMATE_CHAT), 2.5); o.replyT = 2.6; o.reply = pick(INMATE_CHAT); o.waitT = Math.max(o.waitT, 5); }
+          }
+        }
+      }
+    }
+    if (jail && !jail.chase && p.sayT <= 0 && p.greetT <= 0 && dist2(p, P) < 2.5) { p.greetT = 25; say(p, pick(['Hey.', "How's it going, new guy?", "Don't make the guards angry.", 'Psst... the wall on the east side is low.'])); }
+  }
+  for (const p of prisonFolk()) animatePerson(p, dt, cam);
+}
+
 // when the game starts: everyone where they should be at this time of day
 function placePeople() {
   if (!BEFORE) return;
@@ -6153,6 +6605,9 @@ function placePeople() {
 function beforeRestart() {   // starting again: nobody is chasing you, and everyone goes back to where they should be
   cart.shop = null; cart.owed = 0; cart.items = []; showCart();
   wanted = null;
+  if (jail || prisonClothes) { jail = null; prisonClothes = false; wearLook(look); }
+  fading = null; fadeEl.style.opacity = '0'; prison.alarmT = 0; prison.gate.want = 0;
+  for (const g of prison.guards) { g.mode = g.kind === 'patrol' ? 'walk' : 'stay'; g.x = g.post.x; g.z = g.post.z; g.angryT = 0; }
   for (const c of police.cops) { c.active = false; c.root.visible = false; if (c.bubble) c.bubble.visible = false; }
   const pc = police.car; pc.active = false; pc.mesh.visible = false; pc.x = pc.z = 9999;
   for (const [k, v] of crossingUsedBy) if (v === pc) crossingUsedBy.delete(k);
