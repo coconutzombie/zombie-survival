@@ -389,12 +389,12 @@ const ROADS = [-100, -50, 0, 50, 100];
 const ROAD_HALF = 4;          // roads are 8 wide
 const CITY = 104;             // the city goes from -104 to 104
 const cheb = (x, z) => Math.max(Math.abs(x), Math.abs(z));
-const PRISON = { x: 225, z: 0, h: 25 };   // the prison, out at the end of the highway going east (h = half as wide)
+const PRISON = { x: 225, z: 0, h: 25, fence: 34 };   // the prison, out at the end of the highway going east (h = half as wide; fence = how far out the outside fence is)
 const inCity = (x, z, m = 0) => cheb(x, z) < CITY + m;
 // how far a spot is from the middle of the nearest road
 function roadDist(x, z) {
   // the highways (x = 0 and z = 0) go from the city out to HW_END
-  let d = Math.min(Math.hypot(x, Math.max(0, Math.abs(z) - HW_END)), Math.hypot(z, Math.max(0, Math.abs(x) - HW_END)));
+  let d = Math.min(Math.hypot(x, Math.max(0, Math.abs(z) - HW_END)), Math.hypot(z, Math.max(0, x > 0 ? x - (PRISON.x - PRISON.h) : -x - HW_END)));   // (the one going east stops at the prison)
   if (cheb(x, z) <= CITY + ROAD_HALF)
     for (const r of ROADS) d = Math.min(d, Math.abs(x - r), Math.abs(z - r));
   return d;
@@ -414,7 +414,7 @@ function heightAt(x, z) {
   const m = cheb(x, z);
   const flatCity = smooth(CITY + 6, CITY + 40, m);                     // the city is flat
   const flatRoad = smooth(6, 18, roadDist(x, z));                     // roads are flat
-  const flatPrison = smooth(PRISON.h + 3, PRISON.h + 25, cheb(x - PRISON.x, z - PRISON.z));   // so is the prison
+  const flatPrison = smooth(PRISON.h + 46, PRISON.h + 76, cheb(x - PRISON.x + 12, z - PRISON.z));   // so is the prison (and its parking lot)
   const mt = mountainAt(x, z);
   const peaks = 0.7 + 0.3 * Math.sin(x * 0.045 + 1) * Math.cos(z * 0.052 - 2) + 0.15 * Math.sin(x * 0.13 + z * 0.11);   // ridges and peaks
   return rawHeight(x, z) * (Math.min(flatCity, flatRoad, flatPrison) + mt * 1.5) + mt * mt * 60 * peaks;
@@ -563,7 +563,7 @@ function groundAt(x, z) {
     roadPiece(-CITY, CITY, r, false, 0.075);    // streets going north-south
   }
   // highways out to the countryside, until they stop at the mountains
-  roadPiece(CITY, HW_END, 0, true, 0.06); roadPiece(-HW_END, -CITY, 0, true, 0.06);
+  roadPiece(CITY, PRISON.x - PRISON.h, 0, true, 0.06); roadPiece(-HW_END, -CITY, 0, true, 0.06);
   roadPiece(CITY, HW_END, 0, false, 0.075); roadPiece(-HW_END, -CITY, 0, false, 0.075);
 }
 // the middle of a crossing: the same old cracked asphalt as the roads, just without painted lines
@@ -2254,145 +2254,678 @@ function buildBlock(cx, cz, type, ruin = false) {
 
 // ---------- The countryside around the city ----------
 // ---------- THE PRISON: far out in the countryside, at the end of the highway going east ----------
-// Before the outbreak: guards, prisoners and a gate that's locked. In the apocalypse: broken open... and full of zombies in orange.
-function gatePanel(parent) {   // a big gate made of metal bars (8.7 wide, 4.6 high)
+// A real high-security prison: a tall concrete-block wall with watch towers, and outside it TWO fences with razor wire.
+// Inside: the cell block, the mess hall, a laundry, a library, a workshop, the infirmary, a gym, a garden and the yard.
+// Outside: the gatehouse, guard dogs, the visitor center and a parking lot.
+// Before the outbreak: guards, prisoners and dogs. In the apocalypse: broken open... and full of zombies in orange.
+
+// --- the pictures painted on the prison (drawn once, when the game starts) ---
+const PT = (() => {
+  const mk = (w, h, fn) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t;
+  };
+  const speck = (g, w, h, n, a, s = 2) => { for (let i = 0; i < n; i++) { g.fillStyle = Math.random() < 0.5 ? `rgba(0,0,0,${rand(0, a)})` : `rgba(255,255,255,${rand(0, a * 0.7)})`; g.fillRect(rand(0, w), rand(0, h), s, s); } };
+  const crack = (g, w, h, n, col) => { g.strokeStyle = col; g.lineWidth = 1.3; for (let k = 0; k < n; k++) { g.beginPath(); let x = rand(0, w), y = rand(0, h); g.moveTo(x, y); for (let j = 0; j < 8; j++) { x += rand(-24, 24); y += rand(-24, 24); g.lineTo(x, y); } g.stroke(); } };
+  const dirt = BEFORE ? 0.4 : 1;
+  // concrete blocks (40 x 20 cm each) with grey mortar between them. One picture = 2 m x 2 m of wall.
+  const blocks = mk(512, 512, (g, w, h) => {
+    g.fillStyle = '#767470'; g.fillRect(0, 0, w, h);
+    const bw = w / 5, bh = h / 10;
+    for (let r = 0; r < 10; r++) for (let k = -1; k < 6; k++) {
+      const x = k * bw + (r % 2) * bw / 2, y = r * bh, v = rand(-9, 9);
+      g.fillStyle = `rgb(${200 + v},${197 + v},${188 + v})`; g.fillRect(x + 2.5, y + 2.5, bw - 5, bh - 5);
+      for (let i = 0; i < 45; i++) { g.fillStyle = `rgba(0,0,0,${rand(0.05, 0.22)})`; g.fillRect(x + rand(4, bw - 6), y + rand(4, bh - 6), rand(1, 3), rand(1, 3)); }   // tiny holes
+      g.fillStyle = 'rgba(255,255,255,0.13)'; g.fillRect(x + 2.5, y + 2.5, bw - 5, 2);        // light on the top edge
+      g.fillStyle = 'rgba(0,0,0,0.14)'; g.fillRect(x + 2.5, y + bh - 4.5, bw - 5, 2);         // shadow on the bottom edge
+    }
+    speck(g, w, h, 9000, 0.09);
+    for (let i = 0; i < 16 * dirt; i++) {   // rain streaks
+      const x = rand(0, w), y = rand(0, h), len = rand(50, 260), gr = g.createLinearGradient(0, y, 0, y + len);
+      gr.addColorStop(0, 'rgba(45,40,30,0.2)'); gr.addColorStop(1, 'rgba(45,40,30,0)'); g.fillStyle = gr; g.fillRect(x, y, rand(3, 16), len);
+    }
+    if (!BEFORE) for (let i = 0; i < 8; i++) { g.fillStyle = `rgba(40,55,30,${rand(0.08, 0.2)})`; g.beginPath(); g.ellipse(rand(0, w), rand(0, h), rand(10, 40), rand(5, 18), 0, 0, 7); g.fill(); }   // moss
+  });
+  // poured concrete floor: 4 m x 4 m slabs with joints, stains and cracks
+  const slab = mk(512, 512, (g, w, h) => {
+    g.fillStyle = '#a3a098'; g.fillRect(0, 0, w, h);
+    speck(g, w, h, 30000, 0.11, 2);
+    for (let i = 0; i < 26; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${rand(0.02, 0.06)})`; g.beginPath(); g.ellipse(rand(0, w), rand(0, h), rand(20, 90), rand(15, 60), rand(0, 3), 0, 7); g.fill(); }
+    for (let i = 0; i < 6 * dirt; i++) { g.fillStyle = `rgba(30,28,24,${rand(0.08, 0.2)})`; g.beginPath(); g.ellipse(rand(0, w), rand(0, h), rand(8, 30), rand(6, 22), rand(0, 3), 0, 7); g.fill(); }   // oil and water stains
+    g.fillStyle = 'rgba(40,38,34,0.75)'; g.fillRect(0, 0, w, 3); g.fillRect(0, 0, 3, h);   // the joints between the slabs
+    g.fillStyle = 'rgba(255,255,255,0.15)'; g.fillRect(0, 3, w, 1); g.fillRect(3, 0, 1, h);
+    crack(g, w, h, Math.round(4 * dirt), 'rgba(35,33,30,0.55)');
+  });
+  // gravel (1 m x 1 m)
+  const gravel = mk(256, 256, (g, w, h) => {
+    g.fillStyle = '#7e7a72'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2600; i++) {
+      const v = rand(90, 205), x = rand(0, w), y = rand(0, h), r = rand(1.5, 4.2);
+      g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(x + 0.8, y + 1, r, r * 0.8, 0, 0, 7); g.fill();
+      g.fillStyle = `rgb(${v},${v - rand(0, 10)},${v - rand(5, 20)})`; g.beginPath(); g.ellipse(x, y, r, r * rand(0.6, 1), rand(0, 3), 0, 7); g.fill();
+    }
+  });
+  // asphalt (2 m x 2 m)
+  const asphalt = mk(256, 256, (g, w, h) => {
+    g.fillStyle = '#3c3d3f'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 9000; i++) { const v = rand(30, 110); g.fillStyle = `rgba(${v},${v},${v + 3},0.7)`; g.fillRect(rand(0, w), rand(0, h), rand(1, 2.5), rand(1, 2.5)); }
+    crack(g, w, h, Math.round(3 * dirt), 'rgba(15,15,15,0.6)');
+  });
+  // white tiles (showers, the kitchen, the infirmary): 1 m x 1 m = 6 x 6 tiles
+  const tiles = mk(256, 256, (g, w, h) => {
+    g.fillStyle = '#9a9a94'; g.fillRect(0, 0, w, h);
+    const s = w / 6;
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+      const v = rand(-6, 6); g.fillStyle = `rgb(${226 + v},${228 + v},${224 + v})`; g.fillRect(i * s + 1.5, j * s + 1.5, s - 3, s - 3);
+      g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(i * s + 3, j * s + 3, s * 0.5, 2);
+    }
+    for (let i = 0; i < 12 * dirt; i++) { g.fillStyle = `rgba(80,70,45,${rand(0.04, 0.15)})`; g.fillRect(rand(0, w), rand(0, h), rand(4, 24), rand(8, 50)); }
+  });
+  // chain-link fence: wire diamonds, see-through between the wires (0.5 m x 0.5 m)
+  const chain = mk(128, 128, (g, w, h) => {
+    g.clearRect(0, 0, w, h); g.strokeStyle = '#c4c8ca'; g.lineWidth = 3.5;
+    const n = 4, s = w / n;
+    for (let k = -n; k <= 2 * n; k++) { g.beginPath(); g.moveTo(k * s, 0); g.lineTo(k * s + h, h); g.stroke(); g.beginPath(); g.moveTo(k * s, 0); g.lineTo(k * s - h, h); g.stroke(); }
+  });
+  // razor wire: a shiny coil with little sharp blades (wrapped around a tube, it looks like a spring)
+  const razor = mk(128, 64, (g, w, h) => {
+    g.clearRect(0, 0, w, h); g.strokeStyle = '#d0d4d8'; g.lineWidth = 3;
+    for (const o of [0, w / 2]) for (const d of [-w, 0, w]) { g.beginPath(); g.moveTo(o + d, 0); g.lineTo(o + d + w, h); g.stroke(); }
+    g.fillStyle = '#e4e8ec'; for (let i = 0; i < 40; i++) { const x = rand(0, w), y = rand(0, h); g.fillRect(x, y, 5, 1.5); g.fillRect(x + 1.5, y - 1.5, 1.5, 5); }
+  });
+  // signs, cell numbers and posters, all on one picture (so they can all be drawn at once)
+  const dc = document.createElement('canvas'); dc.width = dc.height = 1024;
+  const dg = dc.getContext('2d'); dg.fillStyle = '#555'; dg.fillRect(0, 0, 1024, 1024);
+  let cx = 0, cy = 0;
+  const label = (text, bg = '#1d3557', fg = '#f4f4f0', size = 38) => {
+    dg.font = `bold ${size}px Arial`;
+    const tw = Math.ceil(Math.min(1016, dg.measureText(text).width + 44));
+    if (cx + tw > 1024) { cx = 0; cy += 64; }
+    const x = cx, y = cy; cx += tw + 4;
+    dg.fillStyle = bg; dg.fillRect(x, y, tw, 62); dg.strokeStyle = fg; dg.lineWidth = 3; dg.strokeRect(x + 5, y + 5, tw - 10, 52);
+    dg.fillStyle = fg; dg.textAlign = 'center'; dg.textBaseline = 'middle'; dg.fillText(text, x + tw / 2, y + 33);
+    if (!BEFORE) for (let i = 0; i < 300; i++) { dg.fillStyle = `rgba(40,30,20,${rand(0.05, 0.3)})`; dg.fillRect(x + rand(0, tw), y + rand(0, 62), rand(1, 5), rand(1, 5)); }
+    return { u0: x / 1024, u1: (x + tw) / 1024, v0: 1 - (y + 62) / 1024, v1: 1 - y / 1024, aspect: tw / 62 };
+  };
+  const L = {
+    prison: label('STATE PRISON', '#1d2d44', '#f4f4f0', 46), block: label('CELL BLOCK A'), mess: label('MESS HALL'), laundry: label('LAUNDRY'),
+    library: label('LIBRARY'), shop: label('WORKSHOP'), infirmary: label('INFIRMARY', '#f4f4f0', '#b0201a'), visitor: label('VISITOR CENTER'),
+    razor: label('DANGER - RAZOR WIRE', '#c8201a'), keepOut: label('NO TRESPASSING', '#c8201a'), dogs: label('WARNING: GUARD DOGS', '#e8b820', '#1a1a1a'),
+    line: label('STAY BEHIND THE YELLOW LINE', '#e8b820', '#1a1a1a'), station: label('GUARD STATION'), showers: label('SHOWERS'), gym: label('GYM'),
+    stop: label('STOP - ALL VEHICLES', '#c8201a'), staff: label('STAFF ONLY', '#c8201a'), quiet: label('QUIET PLEASE', '#f4f4f0', '#1d3557', 30),
+    menu: label('TODAY: MEATLOAF & PEAS', '#2a3a2a', '#f4f4f0', 30), exit: label('EXIT', '#1a7a2a'), count: label('HEADCOUNT 8AM 1PM 9PM', '#f4f4f0', '#1a1a1a', 28),
+    cells: Array.from({ length: 8 }, (_, i) => label('A' + (i + 1), '#f4f4f0', '#1a1a1a', 34)),
+  };
+  // posters (128 x 192 each), in the bottom part of the picture
+  const posters = [];
+  const poster = (i, fn) => {
+    const x = (i % 8) * 128, y = 640 + Math.floor(i / 8) * 192;
+    dg.save(); dg.translate(x, y); dg.beginPath(); dg.rect(0, 0, 128, 192); dg.clip(); fn(dg); dg.restore();
+    dg.strokeStyle = 'rgba(0,0,0,0.25)'; dg.lineWidth = 3; dg.strokeRect(x + 1.5, y + 1.5, 125, 189);
+    if (!BEFORE) for (let k = 0; k < 120; k++) { dg.fillStyle = `rgba(60,45,25,${rand(0.05, 0.25)})`; dg.fillRect(x + rand(0, 128), y + rand(0, 192), rand(1, 6), rand(1, 6)); }
+    posters.push({ u0: x / 1024, u1: (x + 128) / 1024, v0: 1 - (y + 192) / 1024, v1: 1 - y / 1024, aspect: 128 / 192 });
+  };
+  const sky = (g, a, b) => { const gr = g.createLinearGradient(0, 0, 0, 192); gr.addColorStop(0, a); gr.addColorStop(1, b); g.fillStyle = gr; g.fillRect(0, 0, 128, 192); };
+  const txt = (g, t, y, s, c) => { g.fillStyle = c; g.font = `bold ${s}px Arial`; g.textAlign = 'center'; g.fillText(t, 64, y); };
+  poster(0, g => { sky(g, '#ff9a4a', '#ffd27a'); g.fillStyle = '#fff3a0'; g.beginPath(); g.arc(64, 100, 26, 0, 7); g.fill(); g.fillStyle = '#2a6a9a'; g.fillRect(0, 110, 128, 82); g.fillStyle = '#e8d090'; g.fillRect(0, 160, 128, 32);
+    g.fillStyle = '#3a2a1a'; g.fillRect(96, 70, 5, 95); g.fillStyle = '#2a6a2a'; for (let k = 0; k < 5; k++) { g.beginPath(); g.ellipse(98, 70, 26, 6, k * 0.63, 0, 7); g.fill(); } txt(g, 'PARADISE', 30, 20, '#7a2a1a'); });
+  poster(1, g => { sky(g, '#7ab0e0', '#d8ecf8'); g.fillStyle = '#6a7a8a'; g.beginPath(); g.moveTo(-10, 160); g.lineTo(50, 60); g.lineTo(110, 160); g.fill(); g.beginPath(); g.moveTo(40, 170); g.lineTo(100, 80); g.lineTo(150, 170); g.fill();
+    g.fillStyle = '#fff'; g.beginPath(); g.moveTo(50, 60); g.lineTo(38, 82); g.lineTo(62, 82); g.fill(); g.fillStyle = '#3a7a3a'; g.fillRect(0, 160, 128, 32); txt(g, 'FREEDOM', 30, 20, '#1a3a5a'); });
+  poster(2, g => { sky(g, '#f0e8d0', '#e0d4b0'); g.fillStyle = '#6a4a2a'; g.fillRect(10, 40, 108, 6); g.fillStyle = '#d9842a'; g.fillRect(52, 46, 24, 40); g.fillRect(50, 40, 28, 14);
+    g.fillStyle = '#d9842a'; g.beginPath(); g.arc(64, 96, 18, 0, 7); g.fill(); g.fillStyle = '#222'; g.fillRect(57, 92, 4, 4); g.fillRect(67, 92, 4, 4); txt(g, 'HANG IN', 150, 22, '#333'); txt(g, 'THERE!', 176, 22, '#333'); });
+  poster(3, g => { sky(g, '#202a3a', '#405070'); g.fillStyle = '#c0201a'; g.beginPath(); g.moveTo(10, 120); g.lineTo(30, 98); g.lineTo(90, 96); g.lineTo(118, 112); g.lineTo(118, 126); g.lineTo(10, 128); g.fill();
+    g.fillStyle = '#111'; g.beginPath(); g.arc(34, 128, 11, 0, 7); g.arc(96, 128, 11, 0, 7); g.fill(); g.fillStyle = '#8ac'; g.fillRect(48, 100, 24, 10); txt(g, 'SPEED', 40, 26, '#f0c020'); });
+  poster(4, g => { sky(g, '#1a1a2a', '#3a2a4a'); g.fillStyle = '#e06a1a'; g.beginPath(); g.arc(64, 96, 34, 0, 7); g.fill(); g.strokeStyle = '#222'; g.lineWidth = 2.5; g.beginPath(); g.arc(64, 96, 34, 0, 7); g.moveTo(30, 96); g.lineTo(98, 96); g.moveTo(64, 62); g.lineTo(64, 130); g.stroke();
+    txt(g, 'DREAM', 36, 22, '#fff'); txt(g, 'BIG', 170, 26, '#fff'); });
+  poster(5, g => { g.fillStyle = '#f4f2ea'; g.fillRect(0, 0, 128, 192); g.fillStyle = '#b0201a'; g.fillRect(0, 0, 128, 30); txt(g, 'CALENDAR', 22, 18, '#fff');
+    g.strokeStyle = '#999'; g.lineWidth = 1; for (let r = 0; r < 5; r++) for (let c = 0; c < 7; c++) { g.strokeRect(6 + c * 16.5, 40 + r * 28, 16.5, 28); if (r * 7 + c < 23) { g.strokeStyle = '#b0201a'; g.lineWidth = 2; g.beginPath(); g.moveTo(9 + c * 16.5, 43 + r * 28); g.lineTo(20 + c * 16.5, 65 + r * 28); g.moveTo(20 + c * 16.5, 43 + r * 28); g.lineTo(9 + c * 16.5, 65 + r * 28); g.stroke(); g.strokeStyle = '#999'; g.lineWidth = 1; } } });
+  poster(6, g => { sky(g, '#3a6aa8', '#2a5a98'); g.fillStyle = '#4a9a4a'; for (const [x, y, a, b] of [[30, 60, 22, 30], [40, 120, 14, 26], [80, 60, 26, 18], [86, 110, 16, 24], [110, 140, 12, 8]]) { g.beginPath(); g.ellipse(x, y, a, b, 0.3, 0, 7); g.fill(); } txt(g, 'THE WORLD', 182, 18, '#fff'); });
+  poster(7, g => { g.fillStyle = '#f4f2ea'; g.fillRect(0, 0, 128, 192); txt(g, 'RULES', 28, 22, '#b0201a'); g.font = 'bold 11px Arial'; g.textAlign = 'left'; g.fillStyle = '#222';
+    ['1. NO FIGHTING', '2. NO RUNNING', '3. OBEY THE GUARDS', '4. LIGHTS OUT 9:30', '5. NO DIGGING!', '6. KEEP CELLS CLEAN', '7. BE NICE'].forEach((t, i) => g.fillText(t, 8, 54 + i * 19)); });
+  const decalTex = new THREE.CanvasTexture(dc); decalTex.colorSpace = THREE.SRGBColorSpace; decalTex.anisotropy = 8;
+  const mat = (map, color = 0xffffff, extra = {}) => new THREE.MeshLambertMaterial(Object.assign({ map, color }, extra));
+  const see = { transparent: true, depthWrite: false, side: THREE.DoubleSide, alphaTest: 0.02 };
+  return {
+    wall: mat(blocks, BEFORE ? 0xe4e0d6 : 0xb4aea2, { bumpMap: blocks, bumpScale: 1.5 }),
+    paint: mat(blocks, BEFORE ? 0xf4ecd8 : 0xc8bea6, { bumpMap: blocks, bumpScale: 1.0 }),   // painted blocks (the buildings)
+    floor: mat(slab, BEFORE ? 0xffffff : 0xd4d0c8), gravel: mat(gravel), asphalt: mat(asphalt), tiles: mat(tiles),
+    fence: mat(chain, 0xffffff, see), razor: mat(razor, 0xffffff, see), decal: mat(decalTex), L, posters,
+  };
+})();
+// a box with a picture on it, repeating every S metres (so a big wall gets lots of blocks, not stretched ones)
+function tbox(w, h, d, mat, x, y, z, parent, S = 2) {
+  const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
+  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];   // faces: right, left, top, bottom, front, back
+  for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / S, uv.getY(i) * dims[f][1] / S); }
+  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true;
+  if (parent) parent.add(m);
+  return m;
+}
+// a flat piece of ground with a picture on it (lined up with the world, so pieces next to each other match)
+function tplane(w, d, mat, x, y, z, parent, S = 4) {
+  const geo = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), uv = geo.attributes.uv, p = geo.attributes.position;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (p.getX(i) + x) / S, -(p.getZ(i) + z) / S);
+  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+// a sign or a poster stuck on a wall (pic = one of PT.L or PT.posters; h = how tall)
+function decal(pic, h, x, y, z, rotY, parent) {
+  const geo = new THREE.PlaneGeometry(h * pic.aspect, h), uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, pic.u0 + uv.getX(i) * (pic.u1 - pic.u0), pic.v0 + uv.getY(i) * (pic.v1 - pic.v0));
+  const m = new THREE.Mesh(geo, PT.decal); m.position.set(x, y, z); m.rotation.y = rotY; m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+// chain-link fence between two posts (a, b) along x or z, h tall
+function chainPanel(parent, ax, az, bx, bz, y0, h) {
+  const len = Math.hypot(bx - ax, bz - az), geo = new THREE.PlaneGeometry(len, h), uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * len / 0.5, uv.getY(i) * h / 0.5);
+  const m = new THREE.Mesh(geo, PT.fence); m.position.set((ax + bx) / 2, y0 + h / 2, (az + bz) / 2); m.rotation.y = -Math.atan2(bz - az, bx - ax);
+  parent.add(m);
+  return m;
+}
+// a coil of razor wire from a to b, r thick, at height y
+function razorCoil(parent, ax, az, bx, bz, y, r) {
+  const len = Math.hypot(bx - ax, bz - az), geo = new THREE.CylinderGeometry(r, r, len, 8, 1, true), uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * len / 0.3);
+  const m = new THREE.Mesh(geo, PT.razor); m.position.set((ax + bx) / 2, y, (az + bz) / 2);
+  m.rotation.set(0, -Math.atan2(bz - az, bx - ax), Math.PI / 2);
+  parent.add(m);
+  return m;
+}
+function gatePanel(parent, H = 4.6) {   // a big gate made of metal bars (8.7 wide)
   const g = new THREE.Group(); if (parent) parent.add(g);
   const metal = 0x3a3d40;
-  for (const y of [0.15, 2.3, 4.5]) box(0.14, 0.18, 8.7, metal, 0, y, 0, g);               // the bars across
-  for (const z of [-4.3, 4.3]) box(0.16, 4.6, 0.16, metal, 0, 2.3, z, g);                   // the sides
-  for (let z = -3.95; z <= 3.96; z += 0.36) box(0.06, 4.4, 0.06, 0x55595d, 0, 2.3, z, g);  // the bars going up
-  box(0.04, 0.5, 1.6, 0xd8b020, 0.08, 3.2, 0, g);                                            // a yellow sign: "NO ENTRY"
+  for (const y of [0.15, H / 2, H - 0.1]) box(0.14, 0.18, 8.7, metal, 0, y, 0, g);              // the bars across
+  for (const z of [-4.3, 4.3]) box(0.16, H, 0.16, metal, 0, H / 2, z, g);                        // the sides
+  for (let z = -3.95; z <= 3.96; z += 0.36) box(0.06, H - 0.2, 0.06, 0x55595d, 0, H / 2, z, g);  // the bars going up
+  box(0.04, 0.5, 1.6, 0xd8b020, 0.08, 3.2, 0, g);                                                // a yellow sign: "NO ENTRY"
   return g;
 }
+// a sliding gate in the fence: a metal frame with chain-link in it (9 wide, 4.2 tall). The frame goes in "frame".
+function fenceGatePanel(frame, parent) {
+  const metal = 0x8a8e90;
+  for (const y of [0.1, 2.1, 4.15]) box(0.1, 0.1, 9, metal, 0, y, 0, frame);
+  for (const z of [-4.45, 0, 4.45]) box(0.1, 4.2, 0.1, metal, 0, 2.1, z, frame);
+  for (const s of [-1, 1]) { const b = box(0.06, 0.06, 4.9, metal, 0, 1.1, s * 2.22, frame); b.rotation.x = s * 0.43; }
+  box(0.03, 0.4, 0.9, 0xc8201a, 0.06, 1.6, -2.2, frame);                                         // a red "KEEP OUT" plate
+  const c = chainPanel(parent, 0, -4.5, 0, 4.5, 0.05, 4.1); c.castShadow = false;
+  razorCoil(parent, 0, -4.5, 0, 4.5, 4.55, 0.26).castShadow = false;
+}
 function addPrison() {
-  const { x: PX, z: PZ, h: PH } = PRISON, H = 5, T = 0.6, GATE = 4.3;
+  const { x: PX, z: PZ, h: PH, fence: PF } = PRISON, H = 6, T = 0.6, GATE = 4.3;
   const g = new THREE.Group(); g.position.set(PX, 0, PZ); scene.add(g);
-  const wallC = BEFORE ? 0xa8a49a : 0x86827a, dark = shade(wallC, 0.72), metal = 0x3a3d40, wood = 0x7a5a3a;
-  // the ground inside: concrete
-  box(2 * PH, 0.1, 2 * PH, BEFORE ? 0x9a978f : 0x7e7c75, 0, 0.025, 0, g).castShadow = false;
+  const wallC = BEFORE ? 0xa8a49a : 0x86827a, dark = shade(wallC, 0.72), metal = 0x3a3d40, steel = 0x9a9ea2, wood = 0x7a5a3a, glass = BEFORE ? 0x8ab0c8 : 0x2a3038;
+  const old = !BEFORE;
+  const loot = (lx, lz, y, kind) => { if (old) shopSpots.push({ x: PX + lx, z: PZ + lz, y, loot: kind }); };
+  PRISON.sits = []; PRISON.gym = []; PRISON.indoor = []; PRISON.mess = []; PRISON.beds = []; PRISON.cells = []; PRISON.towers = [];
+  const W = (lx, lz) => ({ x: PX + lx, z: PZ + lz });   // a spot in the world (from a spot in the prison)
+
+  // ---------- the ground: concrete inside the wall, gravel all around it ----------
+  tplane(2 * PH, 2 * PH, PT.floor, 0, 0.075, 0, g, 4);
   floors.push({ x: PX, z: PZ, hw: PH, hd: PH, rot: 0, y: 0.075 });
-  // a piece of wall: a darker stripe at the bottom, a cap on top, and barbed wire
-  const wall = (lx, lz, len, alongX, h = H, wire = true) => {
+  const GR = PF + 2;
+  for (const [x, z, w, d] of [[0, (PH + GR) / 2, 2 * GR, GR - PH], [0, -(PH + GR) / 2, 2 * GR, GR - PH], [-(PH + GR) / 2, 0, GR - PH, 2 * PH], [(PH + GR) / 2, 0, GR - PH, 2 * PH]]) tplane(w, d, PT.gravel, x, 0.035, z, g, 1);
+
+  // ---------- the big wall: 6 m of concrete blocks, a cap on top, and barbed wire ----------
+  const wall = (lx, lz, len, alongX) => {
     const w = alongX ? len : T, d = alongX ? T : len;
-    box(w, h, d, wallC, lx, h / 2, lz, g); box(w + 0.04, 0.5, d + 0.04, dark, lx, 0.25, lz, g); box(w + 0.1, 0.15, d + 0.1, dark, lx, h + 0.07, lz, g);
-    solid(g, lx, lz, w / 2, d / 2, h + 0.15);
-    if (!wire) return;
-    for (let s = -len / 2 + 0.4; s <= len / 2 - 0.3; s += 3) box(0.06, 0.9, 0.06, metal, alongX ? lx + s : lx, h + 0.6, alongX ? lz : lz + s, g);
-    for (const y of [0.45, 0.75, 1.0]) box(alongX ? len : 0.03, 0.03, alongX ? 0.03 : len, 0x2a2a2a, lx, h + y, lz, g);
+    tbox(w, H, d, PT.wall, lx, H / 2, lz, g); box(w + 0.05, 0.55, d + 0.05, dark, lx, 0.27, lz, g); box(w + 0.12, 0.18, d + 0.12, dark, lx, H + 0.09, lz, g);
+    solid(g, lx, lz, w / 2, d / 2, H + 0.18);
+    for (let s = -len / 2 + 0.4; s <= len / 2 - 0.3; s += 3) box(0.06, 0.9, 0.06, metal, alongX ? lx + s : lx, H + 0.6, alongX ? lz : lz + s, g);
+    for (const y of [0.45, 0.75, 1.0]) box(alongX ? len : 0.03, 0.03, alongX ? 0.03 : len, 0x2a2a2a, lx, H + y, lz, g);
+    razorCoil(g, alongX ? lx - len / 2 : lx, alongX ? lz : lz - len / 2, alongX ? lx + len / 2 : lx, alongX ? lz : lz + len / 2, H + 0.75, 0.3).castShadow = false;
   };
   wall(0, PH, 2 * PH + T, true);                                           // north
   if (BEFORE) wall(0, -PH, 2 * PH + T, true);                              // south
   else {                                                                   // (apocalypse: something crashed through the south wall)
     wall(-10.65, -PH, 29.3, true); wall(17.15, -PH, 16.3, true);
-    for (let i = 0; i < 9; i++) box(rand(0.4, 1.2), rand(0.3, 0.8), rand(0.4, 1.1), pick([wallC, dark]), rand(4.5, 9), 0.25, -PH + rand(-2, 2), g).rotation.set(rand(-0.4, 0.4), rand(0, 3), rand(-0.4, 0.4));
+    for (let i = 0; i < 14; i++) box(rand(0.4, 1.2), rand(0.3, 0.8), rand(0.4, 1.1), pick([wallC, dark, 0xb8b4aa]), rand(4.5, 9), 0.25, -PH + rand(-2.5, 2.5), g).rotation.set(rand(-0.4, 0.4), rand(0, 3), rand(-0.4, 0.4));
   }
-  // east: one bit of wall is lower (it's being repaired)... and someone left crates next to it!
-  wall(PH, -21.5, 7, false); wall(PH, -16, 4, false, 3.4, false); wall(PH, 5.5, 39, false);
-  for (const [lx, n] of [[PH - 2.9, 1], [PH - 1.75, 2], [PH - 0.6, 3]]) {
-    for (let k = 0; k < n; k++) box(1.12, 1.1, 1.12, k % 2 ? 0x9a7a4a : 0x8a6a3a, lx, 0.56 + k * 1.13, -16 + (k % 2 ? 0.05 : -0.05), g);
-    solid(g, lx, -16, 0.56, 0.56, n * 1.13);
-  }
-  for (const z of [-17.9, -14.1]) box(0.08, 4.2, 0.08, 0x8a8a8a, PH - 0.5, 2.1, z, g);    // scaffolding poles
-  box(0.08, 0.08, 3.8, 0x8a8a8a, PH - 0.5, 4.1, -16, g);
-  // west: the gate (with a big sign over it)
+  wall(PH, 0, 2 * PH + T, false);                                          // east (all of it is tall now: no more low bit!)
+  // west: the gate, with a big sign over it
   wall(-PH, GATE + 1 + (PH - GATE - 1) / 2, PH - GATE - 1 + T / 2, false); wall(-PH, -(GATE + 1 + (PH - GATE - 1) / 2), PH - GATE - 1 + T / 2, false);
-  for (const s of [-1, 1]) { box(1.0, 6.4, 1.0, dark, -PH, 3.2, s * (GATE + 0.5), g); solid(g, -PH, s * (GATE + 0.5), 0.5, 0.5, 6.4); }
-  box(1.0, 0.9, 2 * GATE + 2, dark, -PH, 6.85, 0, g);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 0.75), new THREE.MeshLambertMaterial({ map: signTexture('STATE PRISON', BEFORE ? '#20304a' : '#3a3a3a') }));
-  sign.position.set(-PH - 0.52, 6.85, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
-  if (!BEFORE) {   // the gate was pushed over
-    const gp = gatePanel(g); gp.position.set(-PH - 2.6, 0.1, 0.6); gp.rotation.set(0, 0.15, Math.PI / 2 - 0.05);
+  for (const s of [-1, 1]) { tbox(1.1, 7.4, 1.1, PT.wall, -PH, 3.7, s * (GATE + 0.55), g); solid(g, -PH, s * (GATE + 0.55), 0.55, 0.55, 7.4); }
+  tbox(1.1, 1.0, 2 * GATE + 2.2, PT.wall, -PH, 7.9, 0, g);
+  decal(PT.L.prison, 0.8, -PH - 0.57, 7.9, 0, -Math.PI / 2, g);
+  if (old) { const gp = gatePanel(g, 5.8); gp.position.set(-PH - 2.9, 0.1, 0.6); gp.rotation.set(0, 0.15, Math.PI / 2 - 0.05); }   // the gate was pushed over
+  // inside the gate: yellow "stay back" stripes on the ground, and a sign
+  for (let k = 0; k < 7; k++) { const b = box(0.25, 0.02, 3.6, 0xe8b820, -PH + 1.2 + k * 0.45, 0.09, 0, g); b.rotation.y = 0.6; }
+  box(0.15, 0.02, 9, 0xe8b820, -PH + 4.4, 0.09, 0, g);
+  decal(PT.L.line, 0.45, -PH + T / 2 + 0.02, 2.2, GATE + 3.3, Math.PI / 2, g);
+  // floodlights and cameras along the top of the wall, looking into the yard
+  for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let s = -18; s <= 18; s += 9) {
+    if (sx === -1 && Math.abs(s) < 6) continue;
+    const lx = sx ? sx * (PH - T / 2 - 0.25) : s, lz = sz ? sz * (PH - T / 2 - 0.25) : s, f = box(0.5, 0.35, 0.5, 0x2a2a2a, lx, H - 0.5, lz, g);
+    box(sx ? 0.05 : 0.4, 0.25, sz ? 0.05 : 0.4, BEFORE ? 0xf8f4d8 : 0x8a8a80, lx - sx * 0.27, H - 0.5, lz - sz * 0.27, g);
+    if ((s / 9) % 2 === 0) { box(0.22, 0.18, 0.4, 0xd8d8d4, lx - sx * 0.1 + (sz ? 0.7 : 0), H - 1.2, lz - sz * 0.1 + (sx ? 0.7 : 0), g); }   // a security camera
+    f.castShadow = false;
   }
-  // the cells along the north wall: bars at the front, a bunk bed and a toilet in each
-  PRISON.beds = []; PRISON.cells = [];
-  const CY = PH - T / 2;
-  for (let k = 0; k <= 6; k++) { box(0.25, 3, 4, wallC, -12 + k * 4, 1.5, CY - 2, g); solid(g, -12 + k * 4, CY - 2, 0.13, 2, 3); }
-  box(24.3, 0.3, 0.3, dark, 0, 3.0, CY - 4, g);
-  for (let i = 0; i < 6; i++) {
-    const cx = -10 + i * 4;
+
+  // ---------- watch towers on the corners, up above the wall ----------
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const lx = sx * 24.4, lz = sz * 24.4;
+    for (const [a, b] of [[-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]]) tbox(0.4, 7.5, 0.4, PT.wall, lx + a, 3.75, lz + b, g);
+    obstacles.push({ x: PX + lx - sx * 1.4, z: PZ + lz - sz * 1.4, r: 0.3 });
+    tbox(3.8, 0.3, 3.8, PT.floor, lx, 7.55, lz, g, 2);
+    for (const s of [-1, 1]) { tbox(3.8, 1.0, 0.15, PT.paint, lx, 8.2, lz + s * 1.83, g); tbox(0.15, 1.0, 3.8, PT.paint, lx + s * 1.83, 8.2, lz, g);
+      box(3.8, 0.9, 0.06, glass, lx, 9.15, lz + s * 1.85, g); box(0.06, 0.9, 3.8, glass, lx + s * 1.85, 9.15, lz, g); }
+    for (const [a, b] of [[-1.85, -1.85], [1.85, -1.85], [-1.85, 1.85], [1.85, 1.85]]) box(0.15, 1.0, 0.15, metal, lx + a, 9.15, lz + b, g);
+    const roof = box(4.6, 0.25, 4.6, 0x3a3a3a, lx, 9.75, lz, g);
+    if (old && sx > 0 && sz > 0) { roof.rotation.z = 0.6; roof.position.y = 8.9; }   // (blown off a bit)
+    box(0.5, 0.4, 0.6, 0x2a2a2a, lx - sx * 1.2, 10.1, lz - sz * 1.2, g).rotation.y = Math.atan2(-sx, -sz);   // searchlight
+    box(0.08, 1.4, 0.08, metal, lx + sx * 1.6, 10.5, lz + sz * 1.6, g);                                      // radio aerial
+    for (let y = 0.4; y < 7.4; y += 0.45) box(0.6, 0.05, 0.05, metal, lx + sx * 1.6, y, lz + sz * 1.9, g);   // ladder (outside)
+    PRISON.towers.push({ x: PX + lx, z: PZ + lz, y: 7.7 });
+  }
+
+  // ---------- the two fences outside the wall, with razor wire on top and rolls of it on the ground between ----------
+  // (the gap for the road is on the west side; in the apocalypse there's a big hole in the south side too)
+  const holeS = old ? [2, 11] : null;
+  const fenceSide = (R, sx, sz, roll) => {   // one side of a fence, R from the middle (roll: only a roll of razor wire on the ground)
+    const along = sz ? 'x' : 'z', at = sz ? sz * R : sx * R;
+    let cuts = [];
+    if (sx === -1) cuts.push([-4.5, 4.5]);
+    if (sz === -1 && holeS) cuts.push(holeS);
+    const parts = []; let s0 = -R;
+    for (const [a, b] of cuts.sort((p, q) => p[0] - q[0])) { parts.push([s0, a]); s0 = b; }
+    parts.push([s0, R]);
+    for (const [a, b] of parts) {
+      if (b - a < 0.5) continue;
+      const P = (s) => along === 'x' ? [s, at] : [at, s];
+      if (roll) {   // between the fences: rolls of razor wire on the ground
+        const [ax, az] = P(a), [bx, bz] = P(b);
+        razorCoil(g, ax, az, bx, bz, 0.45, 0.45).castShadow = false;
+        solid(g, (ax + bx) / 2, (az + bz) / 2, along === 'x' ? (b - a) / 2 : 0.45, along === 'x' ? 0.45 : (b - a) / 2, 0.95);
+        continue;
+      }
+      const n = Math.ceil((b - a) / 3);
+      for (let k = 0; k <= n; k++) {   // posts, each with an arm leaning out at the top
+        const s = a + (b - a) * k / n, [x, z] = P(s);
+        box(0.1, 4.8, 0.1, steel, x, 2.4, z, g);
+        const arm = box(0.06, 0.7, 0.06, steel, x + sx * 0.18, 4.95, z + sz * 0.18, g); arm.rotation.set(sz * 0.55, 0, -sx * 0.55);
+      }
+      const [ax, az] = P(a), [bx, bz] = P(b);
+      for (const y of [0.08, 4.25]) box(along === 'x' ? b - a : 0.06, 0.06, along === 'x' ? 0.06 : b - a, steel, (ax + bx) / 2, y, (az + bz) / 2, g);
+      for (let k = 0; k < n; k++) { const [x0, z0] = P(a + (b - a) * k / n), [x1, z1] = P(a + (b - a) * (k + 1) / n); chainPanel(g, x0, z0, x1, z1, 0.05, 4.2).castShadow = false; }
+      razorCoil(g, ax + sx * 0.25, az + sz * 0.25, bx + sx * 0.25, bz + sz * 0.25, 5.1, 0.3).castShadow = false;
+      solid(g, (ax + bx) / 2, (az + bz) / 2, along === 'x' ? (b - a) / 2 : 0.1, along === 'x' ? 0.1 : (b - a) / 2, 5.3);
+      if (R === PF) for (let s = a + 6; s < b - 3; s += 14) { const [x, z] = P(s); decal(((s / 14) | 0) % 3 === 0 ? PT.L.dogs : ((s / 14) | 0) % 3 === 1 ? PT.L.razor : PT.L.keepOut, 0.4, x + sx * 0.07, 2.0, z + sz * 0.07, Math.atan2(sx, sz), g); }
+    }
+  };
+  for (const R of [PF - 4, PF - 2, PF]) for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) fenceSide(R, sx, sz, R === PF - 2);
+  // the fence gates (in the apocalypse: one slid open, one knocked flat)
+  if (old) {
+    const f1 = new THREE.Group(); f1.position.set(-(PF - 4) - 0.35, 0, 7.5); g.add(f1); fenceGatePanel(f1, f1);
+    const f2 = new THREE.Group(); f2.position.set(-PF - 3.2, 0.12, -1); f2.rotation.set(0, 0.3, Math.PI / 2); g.add(f2); fenceGatePanel(f2, f2);
+    // and the fence panels that fell over where the hole is
+    for (const R of [PF - 4, PF]) { const f = new THREE.Group(); f.position.set(6.5, 0.12, -R - 2.2); f.rotation.set(0, Math.PI / 2 + rand(-0.2, 0.2), Math.PI / 2); g.add(f); chainPanel(f, 0, -4.4, 0, 4.4, 0, 4.1).castShadow = false; box(0.08, 0.08, 8.8, steel, 0, 4.1, 0, f); }
+  }
+  // tall lights all around the outside
+  for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let s = -30; s <= 30; s += 12) {
+    if (sx === -1 && Math.abs(s) < 8) continue;
+    const R = PF + 2.6, x = sx ? sx * R : s, z = sz ? sz * R : s;
+    box(0.22, 9, 0.22, 0x6a6e70, x, 4.5, z, g); box(sx ? 1.4 : 0.12, 0.12, sz ? 1.4 : 0.12, 0x6a6e70, x - sx * 0.6, 8.9, z - sz * 0.6, g);
+    box(0.7, 0.25, 0.5, 0x2a2a2a, x - sx * 1.2, 8.8, z - sz * 1.2, g); box(0.6, 0.05, 0.4, BEFORE ? 0xf8f4d8 : 0x7a7a70, x - sx * 1.2, 8.66, z - sz * 1.2, g);
+    obstacles.push({ x: PX + x, z: PZ + z, r: 0.16 });
+  }
+
+  // ---------- buildings inside the wall ----------
+  // painted concrete blocks, a flat roof (with air conditioners and vents on it), a door in the middle of one side
+  // with a sign over it, and narrow windows with bars. They're "rooms": the camera stays inside when you go in.
+  const DOOR = 1.2;
+  const building = (x0, x1, z0, z1, side, name, o = {}) => {
+    const BH = o.h || 4.2, TW = 0.3, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, Wd = x1 - x0, Dp = z1 - z0;
+    const sides = { n: [x0, x1, z1, true, 1], s: [x0, x1, z0, true, -1], e: [z0, z1, x1, false, 1], w: [z0, z1, x0, false, -1] };
+    for (const k in sides) {
+      if (o.skip && o.skip.includes(k)) continue;
+      const [a, b, c, alongX, sg] = sides[k], mid = alongX ? cx : cz, wc = c - sg * TW / 2;
+      const segs = k === side ? [[a, mid - DOOR], [mid + DOOR, b]] : [[a, b]];
+      for (const [s0, s1] of segs) {
+        const m = (s0 + s1) / 2, Ln = s1 - s0;
+        if (alongX) { tbox(Ln, BH, TW, PT.paint, m, BH / 2, wc, g); solid(g, m, wc, Ln / 2, TW / 2, BH); }
+        else { tbox(TW, BH, Ln, PT.paint, wc, BH / 2, m, g); solid(g, wc, m, TW / 2, Ln / 2, BH); }
+        box(alongX ? Ln : TW + 0.04, 0.4, alongX ? TW + 0.04 : Ln, shade(BEFORE ? 0x8a8478 : 0x6a665e, 1), alongX ? m : wc, 0.2, alongX ? wc : m, g);   // dark stripe along the bottom
+        // narrow windows with bars (not on the door side)
+        if (k !== side && !o.noWin) for (let s = s0 + 2; s < s1 - 1.5; s += 3.5) {
+          const wx = alongX ? s : wc, wz = alongX ? wc : s;
+          box(alongX ? 0.5 : TW + 0.06, 1.1, alongX ? TW + 0.06 : 0.5, glass, wx, 2.4, wz, g);
+          for (const q of [-0.13, 0, 0.13]) box(alongX ? 0.04 : TW + 0.1, 1.1, alongX ? TW + 0.1 : 0.04, metal, alongX ? wx + q : wx, 2.4, alongX ? wz : wz + q, g);
+          box(alongX ? 0.7 : TW + 0.14, 0.08, alongX ? TW + 0.14 : 0.7, 0xb8b4aa, wx, 1.82, wz, g);
+        }
+      }
+      if (k === side) {   // the doorway: a frame, a steel door standing open, the wall over the door and a sign
+        const dx = alongX ? mid : wc, dz = alongX ? wc : mid;
+        if (alongX) { tbox(2 * DOOR, BH - 2.6, TW, PT.paint, mid, (BH + 2.6) / 2, wc, g); solid(g, mid, wc, DOOR, TW / 2, BH).base = 2.6; }
+        else { tbox(TW, BH - 2.6, 2 * DOOR, PT.paint, wc, (BH + 2.6) / 2, mid, g); solid(g, wc, mid, TW / 2, DOOR, BH).base = 2.6; }
+        for (const q of [-DOOR, DOOR]) box(alongX ? 0.12 : TW + 0.08, 2.6, alongX ? TW + 0.08 : 0.12, 0x4a5058, alongX ? dx + q : dx, 1.3, alongX ? dz : dz + q, g);
+        box(alongX ? 2 * DOOR + 0.12 : TW + 0.08, 0.12, alongX ? TW + 0.08 : 2 * DOOR + 0.12, 0x4a5058, dx, 2.6, dz, g);
+        const door = box(alongX ? 1.0 : 0.06, 2.5, alongX ? 0.06 : 1.0, 0x5a6a7a, 0, 1.3, 0, g);   // the heavy door, swung open against the wall
+        door.position.set(alongX ? dx - DOOR - 0.55 : dx + sg * (TW / 2 + 0.05), 1.3, alongX ? dz + sg * (TW / 2 + 0.05) : dz - DOOR - 0.55);
+        if (name) decal(name, 0.5, alongX ? dx : wc + sg * (TW / 2 + 0.02), 3.15, alongX ? wc + sg * (TW / 2 + 0.02) : dz, alongX ? (sg > 0 ? 0 : Math.PI) : (sg > 0 ? Math.PI / 2 : -Math.PI / 2), g);
+        box(alongX ? 0.4 : 0.15, 0.15, alongX ? 0.15 : 0.4, 0xf0ead0, alongX ? dx : wc + sg * 0.2, 2.85, alongX ? wc + sg * 0.2 : dz, g);   // a light over the door
+      }
+    }
+    // roof: concrete slab, a low wall around the edge, air conditioners and vents
+    tbox(Wd + 0.2, 0.25, Dp + 0.2, PT.floor, cx, BH + 0.125, cz, g, 4);
+    for (const [x, z, w, d] of [[cx, z1 + 0.05, Wd + 0.2, 0.15], [cx, z0 - 0.05, Wd + 0.2, 0.15], [x0 - 0.05, cz, 0.15, Dp + 0.2], [x1 + 0.05, cz, 0.15, Dp + 0.2]]) box(w, 0.4, d, 0x9a968c, x, BH + 0.45, z, g);
+    for (let i = 0; i < Math.max(1, Math.round(Wd * Dp / 60)); i++) {
+      const ax = rand(x0 + 1.5, x1 - 1.5), az = rand(z0 + 1.5, z1 - 1.5);
+      box(1.3, 0.9, 1.0, 0xb8bcbe, ax, BH + 0.7, az, g); box(0.9, 0.05, 0.9, 0x3a3a3a, ax, BH + 1.17, az, g);   // air conditioner with its fan
+    }
+    for (let i = 0; i < 2; i++) box(0.3, 0.6, 0.3, 0x8a8e90, rand(x0 + 1, x1 - 1), BH + 0.55, rand(z0 + 1, z1 - 1), g);   // vent pipes
+    solid(g, cx, cz, Wd / 2 - TW, Dp / 2 - TW, BH).ceil = true;
+    // ceiling lights
+    for (let x = x0 + 2; x < x1 - 1; x += 4) for (let z = z0 + 2; z < z1 - 1; z += 4) box(1.2, 0.06, 0.25, BEFORE ? 0xf8f6ee : 0x8a8a84, x, BH - 0.04, z, g).castShadow = false;
+    // the room (so the camera doesn't go out through the walls, and zombies know where the door is)
+    const rot = { n: 0, s: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 }[side], across = side === 'n' || side === 's';
+    const hw = (across ? Wd : Dp) / 2 - TW, hd = (across ? Dp : Wd) / 2 - TW;
+    const dir = { n: [0, 1], s: [0, -1], e: [1, 0], w: [-1, 0] }[side], edge = across ? Dp / 2 : Wd / 2;
+    const r = { kind: 'PRISON', x: PX + cx, z: PZ + cz, rot, hw, hd, door: DOOR, reach: Math.hypot(Wd, Dp) / 2,
+                doorIn: W(cx + dir[0] * (edge - 1.4), cz + dir[1] * (edge - 1.4)), doorOut: W(cx + dir[0] * (edge + 1.6), cz + dir[1] * (edge + 1.6)),
+                roof: BH + 0.3, edge, top: BH, roofAccess: false, levels: [0.075], flights: [] };
+    rooms.push(r);
+    return { r, via: [r.doorOut, r.doorIn] };
+  };
+  const furn = (w, h, d, c, x, y, z) => box(w, h, d, c, x, y, z, g);
+  const stoolsRound = (x, z, n, rad, list, via) => {   // a round steel table with stools fixed to the floor around it
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.06, 12), M(steel)); t.position.set(x, 0.78, z); t.castShadow = t.receiveShadow = true; g.add(t);
+    furn(0.12, 0.75, 0.12, steel, x, 0.4, z);
+    obstacles.push({ x: PX + x, z: PZ + z, r: 0.62 });
+    for (let k = 0; k < n; k++) {
+      const a = k / n * Math.PI * 2 + Math.PI / 4, sx = x + Math.sin(a) * rad, sz = z + Math.cos(a) * rad;
+      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 8), M(steel)); s.position.set(sx, 0.47, sz); s.castShadow = true; g.add(s);
+      furn(0.06, 0.45, 0.06, steel, sx, 0.23, sz);
+      if (list) list.push(Object.assign(W(sx, sz), { yaw: a + Math.PI, pose: 'sit', y: 0.08, via }));
+    }
+  };
+
+  // ===== CELL BLOCK A: 8 cells along the north wall, and the day room in front of them =====
+  const CY = PH - T / 2;   // the inside of the north wall
+  const block = building(-16.6, 16.6, 13, CY, 's', PT.L.block, { skip: ['n'], h: 4.4 });
+  PRISON.block = block;
+  for (let k = 0; k <= 8; k++) { tbox(0.25, 3, 4, PT.paint, -16 + k * 4, 1.5, CY - 2, g); solid(g, -16 + k * 4, CY - 2, 0.13, 2, 3); }
+  box(32.3, 0.3, 0.3, dark, 0, 3.0, CY - 4, g);
+  for (let i = 0; i < 8; i++) {
+    const cx = -14 + i * 4;
+    // bars at the front, with the sliding door standing open
     for (let bx = cx - 1.85; bx < cx + 0.9; bx += 0.25) box(0.05, 2.85, 0.05, metal, bx, 1.43, CY - 4, g);
     for (const y of [0.1, 1.5, 2.8]) box(2.8, 0.06, 0.06, metal, cx - 0.47, y, CY - 4, g);
     box(0.08, 2.9, 0.08, metal, cx + 1.88, 1.45, CY - 4, g);
+    for (let bx = cx - 0.6; bx < cx + 0.35; bx += 0.25) box(0.05, 2.7, 0.05, metal, bx, 1.4, CY - 4.12, g);   // the door (slid open)
+    for (const y of [0.15, 2.7]) box(1.0, 0.06, 0.06, metal, cx - 0.15, y, CY - 4.12, g);
     solid(g, cx - 0.47, CY - 4, 1.42, 0.06, 3);
+    decal(PT.L.cells[i], 0.3, cx - 0.47, 3.25, CY - 4.17, Math.PI, g);
     // bunk bed
     const bx = cx - 1.43, bz = CY - 1.1;
     for (const [px, pz] of [[-0.42, -0.97], [0.42, -0.97], [-0.42, 0.97], [0.42, 0.97]]) box(0.06, 2.0, 0.06, metal, bx + px, 1.0, bz + pz, g);
+    box(0.04, 1.2, 0.04, metal, bx + 0.48, 1.0, bz - 0.6, g);   // little ladder
     for (const y of [0.4, 1.6]) {
-      box(0.9, 0.1, 2.0, metal, bx, y, bz, g); box(0.84, 0.12, 1.94, BEFORE ? 0xdcd8c8 : 0x8a8676, bx, y + 0.11, bz, g);
-      box(0.6, 0.1, 0.35, 0xf0f0ea, bx, y + 0.22, CY - 0.35, g); box(0.86, 0.06, 1.1, BEFORE ? pick([0xd8661c, 0x6a6a72, 0x3a5a8a]) : 0x5a5650, bx, y + 0.2, bz - 0.35, g);
+      box(0.9, 0.1, 2.0, metal, bx, y, bz, g); box(0.84, 0.12, 1.94, old ? 0x8a8676 : 0xdcd8c8, bx, y + 0.11, bz, g);
+      box(0.6, 0.1, 0.35, 0xf0f0ea, bx, y + 0.22, CY - 0.35, g); box(0.86, 0.06, 1.1, old ? 0x5a5650 : pick([0xd8661c, 0x6a6a72, 0x3a5a8a]), bx, y + 0.2, bz - 0.35, g);
     }
     solid(g, bx, bz, 0.45, 1.0, 0.58);
-    box(0.42, 0.42, 0.5, 0xe8e8e8, cx + 1.45, 0.21, CY - 0.35, g); box(0.42, 0.3, 0.1, 0xe8e8e8, cx + 1.45, 0.55, CY - 0.1, g);   // toilet
+    // steel toilet and sink in one, a little desk and a shelf
+    furn(0.42, 0.42, 0.5, steel, cx + 1.45, 0.21, CY - 0.35); furn(0.42, 0.5, 0.18, steel, cx + 1.45, 0.65, CY - 0.1); furn(0.3, 0.08, 0.2, 0xd8dcdc, cx + 1.45, 0.92, CY - 0.18);
     solid(g, cx + 1.45, CY - 0.35, 0.21, 0.25, 0.42);
-    for (const y of [0.64, 1.84]) PRISON.beds.push({ x: PX + bx, z: PZ + CY - 1.95, y, yaw: Math.PI, pose: 'lie', cell: i });
+    furn(0.55, 0.05, 0.9, steel, cx + 1.67, 0.76, CY - 2.0); furn(0.05, 0.75, 0.05, steel, cx + 1.5, 0.38, CY - 2.0);
+    furn(0.25, 0.04, 0.25, 0xf0ead8, cx + 1.7, 0.8, CY - 1.85); furn(0.08, 0.1, 0.08, pick([0xc0392b, 0x2a6a9a, 0xe8e0d0]), cx + 1.6, 0.84, CY - 2.25);   // a letter and a cup
+    furn(1.0, 0.04, 0.25, steel, cx + 0.3, 1.9, CY - 0.14);
+    for (let k = 0; k < 4; k++) furn(0.06, rand(0.18, 0.26), 0.18, pick([0x8a2a2a, 0x2a4a7a, 0x3a6a3a, 0xc8a040, 0x5a3a6a]), cx + 0.05 + k * 0.08, 2.03, CY - 0.15);   // books
+    if (i > 0 && Math.random() < 0.6) decal(PT.posters[Math.floor(rand(0, 7))], 0.8, cx + 0.3, 1.35, CY - 0.02, Math.PI, g);
+    for (const y of [0.64, 1.84]) PRISON.beds.push({ x: PX + bx, z: PZ + CY - 1.95, y, yaw: Math.PI, pose: 'lie', cell: i, side: W(bx + 0.75, CY - 2.2) });
     camBoxes.push({ x0: PX + cx - 1.75, x1: PX + cx + 1.75, z0: PZ + CY - 3.85, z1: PZ + CY - 0.25 });
-    PRISON.cells.push({ in: { x: PX + cx + 1.4, z: PZ + CY - 3.1 }, out: { x: PX + cx + 1.4, z: PZ + CY - 5 }, stand: { x: PX + cx + 0.5, z: PZ + CY - 2.4 } });
-    if (!BEFORE && i % 2) shopSpots.push({ x: PX + cx + 0.6, z: PZ + CY - 2.4, y: 0.08, loot: 'home' });
+    PRISON.cells.push({ in: W(cx + 1.4, CY - 3.1), out: W(cx + 1.4, CY - 5), stand: W(cx + 0.5, CY - 2.4), x: cx });
+    if (old && i % 2) loot(cx + 0.6, CY - 2.4, 0.08, 'home');
   }
-  // watch towers in the corners
-  PRISON.towers = [];
-  for (const [lx, lz] of [[-21, -21], [21, -21], [-21, 21], [21, 21]]) {
-    for (const [a, b] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]]) { box(0.25, 6.5, 0.25, metal, lx + a, 3.25, lz + b, g); box(0.12, 2.2, 0.12, metal, lx + a * 1.3, 7.85, lz + b * 1.3, g); }
-    solid(g, lx, lz, 1.25, 1.25, 6.75);
-    box(3.2, 0.25, 3.2, dark, lx, 6.62, lz, g);
-    for (const s of [-1, 1]) { box(3.2, 0.9, 0.08, metal, lx, 7.2, lz + s * 1.56, g); box(0.08, 0.9, 3.2, metal, lx + s * 1.56, 7.2, lz, g); }
-    const roof = box(3.6, 0.2, 3.6, 0x5a3a2a, lx, 9.0, lz, g);
-    if (!BEFORE && lx > 0 && lz > 0) { roof.rotation.z = 0.6; roof.position.y = 8.2; }   // (blown off a bit)
-    box(0.4, 0.3, 0.5, 0x2a2a2a, lx + (lx > 0 ? -1.3 : 1.3), 7.8, lz + (lz > 0 ? -1.3 : 1.3), g);   // searchlight
-    for (let y = 0.4; y < 6.6; y += 0.45) box(0.5, 0.05, 0.05, metal, lx + (lx > 0 ? -1.1 : 1.1), y, lz + (lz > 0 ? -1.25 : 1.25), g);   // ladder
-    PRISON.towers.push({ x: PX + lx, z: PZ + lz, y: 6.75 });
+  PRISON.dig = W(-14 + 0.25, CY - 0.75);   // in cell A1 (yours): behind the poster...
+  // the day room: tables, a TV, phones, the guard station and the showers
+  for (const x of [-10, -5, 4]) stoolsRound(x, 16.8, 4, 1.0, PRISON.indoor, block.via);
+  furn(1.6, 0.9, 0.12, 0x111111, -16.2, 3.0, 17); furn(0.1, 0.8, 1.4, 0x1a1a1a, -16.25, 3.0, 17);   // TV on the wall
+  furn(0.06, 0.7, 1.3, BEFORE ? 0x3a6a9a : 0x111111, -16.18, 3.0, 17);
+  decal(PT.posters[7], 1.0, -5, 2.2, 13.32, 0, g); decal(PT.L.count, 0.35, 5, 3.1, 13.32, 0, g);
+  for (const x of [-12.5, -11.5]) { furn(0.5, 0.7, 0.25, 0x2a2a2a, x, 1.5, 13.4); furn(0.12, 0.25, 0.1, 0x111111, x - 0.1, 1.6, 13.55); }   // phones on the wall
+  // guard station
+  furn(3, 1.0, 0.7, 0x5a6a7a, 8, 0.5, 15.4); furn(3.1, 0.06, 0.8, 0x2a2a2a, 8, 1.03, 15.4); solid(g, 8, 15.4, 1.5, 0.35, 1.06);
+  for (const x of [7.2, 8.8]) { furn(0.6, 0.45, 0.06, 0x1a1a1a, x, 1.3, 15.55); furn(0.55, 0.38, 0.02, BEFORE ? 0x3a8a6a : 0x111111, x, 1.3, 15.51); }   // camera screens
+  furn(0.5, 0.5, 0.5, 0x1a1a1a, 8, 0.45, 14.4);   // chair
+  decal(PT.L.station, 0.35, 8, 3.2, 13.32, 0, g);
+  // showers: tiles, shower heads, a drain
+  for (const [x, z, w, d] of [[13, 15.9, 0.15, 5.2], [14.65, 18.5, 3.3, 0.15]]) { tbox(w, 2.2, d, PT.tiles, x, 1.1, z, g, 1); solid(g, x, z, w / 2, d / 2, 2.2); }
+  tbox(3.3, 3.5, 0.06, PT.tiles, 14.65, 1.75, 13.34, g, 1); tbox(0.06, 3.5, 5.0, PT.tiles, 16.24, 1.75, 15.85, g, 1);
+  tplane(3.3, 5.2, PT.tiles, 14.65, 0.085, 15.85, g, 1);
+  for (const z of [14.2, 15.6, 17.0]) { furn(0.4, 0.05, 0.05, steel, 16.0, 2.3, z); furn(0.12, 0.06, 0.12, steel, 15.8, 2.27, z); }
+  decal(PT.L.showers, 0.3, 12.9, 2.5, 16, -Math.PI / 2, g);
+  furn(0.5, 0.6, 0.4, 0xe8c020, -14, 0.3, 14); furn(0.2, 0.9, 0.05, 0x8a6a3a, -13.8, 0.75, 14);   // mop bucket
+  furn(0.18, 0.5, 0.18, 0xc0201a, 12.4, 0.9, 13.4);   // fire extinguisher
+
+  // ===== MESS HALL (east) =====
+  const mess = building(15, PH - T / 2, -9, 11, 'w', PT.L.mess, { skip: ['e'], h: 4.6 });
+  tplane(9.4, 19.4, PT.tiles, 19.85, 0.085, 1, g, 1.5);
+  for (const x of [17.4, 19.8]) for (const z of [-6.2, -2.4, 4.4, 8.2]) stoolsRound(x, z, 4, 1.0, PRISON.mess, mess.via);
+  // the serving line: a long counter, a glass shield and trays of food
+  furn(0.8, 1.0, 14, 0xb8bcbe, 21.6, 0.5, 1); furn(0.9, 0.05, 14.1, steel, 21.6, 1.02, 1); solid(g, 21.6, 1, 0.45, 7.05, 1.05);
+  furn(0.04, 0.5, 13.5, 0xcfe4ee, 21.2, 1.5, 1);
+  for (let z = -5; z <= 7; z += 1.0) { furn(0.4, 0.06, 0.55, steel, 21.7, 1.07, z); furn(0.32, 0.05, 0.45, pick([0xe8e0c8, 0x6a9a3a, 0x8a5a3a, 0xd8a83a]), 21.7, 1.11, z); }   // mashed potato, peas, meatloaf, corn
+  for (let k = 0; k < 6; k++) furn(0.45, 0.03, 0.35, 0x7a8a9a, 20.9, 1.05 + k * 0.035, -6.2);   // a stack of trays
+  loot(21.6, -3, 1.05, 'food'); loot(21.6, 3.5, 1.05, 'food');
+  // the kitchen behind it
+  tbox(0.06, 2.4, 19.4, PT.tiles, PH - T / 2 - 0.03, 1.2, 1, g, 1);
+  for (const z of [-6, -3.8]) { furn(1.0, 0.9, 1.0, 0x2a2a2a, 23.9, 0.45, z); for (const q of [-0.25, 0.25]) for (const r of [-0.25, 0.25]) furn(0.25, 0.03, 0.25, 0x111111, 23.9 + q, 0.92, z + r); }   // stoves
+  furn(0.5, 0.45, 0.5, steel, 23.8, 1.15, -6); furn(0.4, 0.35, 0.4, steel, 24.0, 1.1, -3.6);   // big pots
+  furn(1.0, 2.0, 1.0, 0xe8e8e4, 23.9, 1.0, 1.5); furn(0.05, 0.6, 0.05, steel, 23.37, 1.3, 1.9);   // fridge
+  furn(1.0, 0.9, 1.6, steel, 23.9, 0.45, 4.5); furn(0.8, 0.05, 1.2, 0x8a9aa8, 23.9, 0.92, 4.5);   // sink
+  furn(0.5, 1.8, 2.4, 0x8a8e90, 24.3, 0.9, 8.2); for (const y of [0.5, 1.0, 1.5]) for (let z = 7.2; z < 9.2; z += 0.3) furn(0.18, 0.22, 0.14, pick([0xc8a040, 0xb0201a, 0x3a6a3a, 0xe0d8c0]), 24.1, y + 0.13, z);   // shelf of cans
+  for (const [x, z, w, d, h] of [[23.9, -4.9, 1, 3.2, 0.95], [23.9, 1.5, 1, 1, 2], [23.9, 4.5, 1, 1.6, 0.95], [24.3, 8.2, 0.5, 2.4, 1.8]]) solid(g, x, z, w / 2, d / 2, h);
+  loot(23.9, 4.5, 0.95, 'food');
+  furn(0.55, 0.8, 0.55, 0x3a4a3a, 16, 0.4, 9.8); furn(0.55, 0.8, 0.55, 0x3a4a3a, 16, 0.4, -8.2);   // bins
+  decal(PT.L.menu, 0.4, 21.15, 2.6, 1, -Math.PI / 2, g);
+  decal(PT.L.exit, 0.25, 15.32, 3.0, 1, Math.PI / 2, g);
+  PRISON.messGuard = W(16.2, -6.5);
+
+  // ===== LAUNDRY (north-west) =====
+  const laundry = building(-PH + T / 2, -19, 14, 21.6, 'e', PT.L.laundry, { skip: ['w'], h: 3.8 });
+  for (let k = 0; k < 4; k++) { const z = 14.9 + k * 1.05; furn(0.75, 0.9, 0.9, 0xeceae4, -24.1, 0.45, z); const d = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.04, 12), M(0x2a3440)); d.rotation.z = Math.PI / 2; d.position.set(-23.7, 0.5, z); g.add(d); }   // washers
+  for (let k = 0; k < 2; k++) for (const y of [0.45, 1.35]) { const x = -23.4 + k * 1.0; furn(0.9, 0.85, 0.75, 0xdedcd4, x, y, 21.0); const d = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.04, 12), M(0x2a2a2a)); d.rotation.x = Math.PI / 2; d.position.set(x, y + 0.02, 20.6); g.add(d); }   // dryers
+  solid(g, -24.1, 16.5, 0.4, 2.1, 0.9); solid(g, -22.9, 21.0, 1.0, 0.4, 1.8);
+  furn(1.2, 0.85, 2.4, 0x8a8e90, -21.6, 0.43, 17); solid(g, -21.6, 17, 0.6, 1.2, 0.88);   // folding table
+  for (let k = 0; k < 5; k++) furn(0.35, 0.08, 0.3, 0xd8661c, -21.6 + rand(-0.3, 0.3), 0.9 + (k % 3) * 0.08, 16.2 + (k / 3 | 0) * 1.2);   // folded orange clothes
+  for (const z of [15.1, 19.3]) { furn(0.8, 0.6, 1.0, 0x2a4a7a, -20.4, 0.55, z); furn(0.7, 0.25, 0.9, pick([0xd8661c, 0xe8e8e0]), -20.4, 0.9, z); obstacles.push({ x: PX - 20.4, z: PZ + z, r: 0.55 }); }   // laundry carts
+  furn(0.6, 1.0, 0.6, 0x2a6aa8, -24.0, 0.5, 19.8); furn(0.6, 1.0, 0.6, 0xe8e8e0, -24.0, 0.5, 19.1);   // soap drums
+  for (const z of [16.2, 18.0]) PRISON.indoor.push(Object.assign(W(-20.8, z), { yaw: -Math.PI / 2, pose: 'stand', via: laundry.via, work: true }));
+  loot(-21.6, 17.5, 0.88, 'home');
+
+  // ===== LIBRARY (west) =====
+  const lib = building(-PH + T / 2, -19, 5, 12.6, 'e', PT.L.library, { skip: ['w'], h: 3.8 });
+  const shelf = (x, z, w, d) => { furn(w, 2.2, d, 0x5a3a22, x, 1.1, z); solid(g, x, z, w / 2, d / 2, 2.2);
+    const alongZ = d > w;
+    for (const y of [0.35, 0.85, 1.35, 1.85]) for (let s = -(alongZ ? d : w) / 2 + 0.1; s < (alongZ ? d : w) / 2 - 0.15; s += rand(0.25, 0.45)) {
+      const bw = rand(0.18, 0.4), bh = rand(0.26, 0.4);
+      furn(alongZ ? 0.26 : bw, bh, alongZ ? bw : 0.26, pick([0x8a2a2a, 0x2a4a7a, 0x3a6a3a, 0xc8a040, 0x5a3a6a, 0xd8d0c0, 0x2a2a2a]), alongZ ? x + (x < -21 ? 0.05 : -0.05) : x + s + bw / 2, y + bh / 2, alongZ ? z + s + bw / 2 : z, g);
+    } };
+  shelf(-24.15, 8.8, 0.45, 6.6); shelf(-22.3, 12.05, 4.6, 0.45); shelf(-22.3, 5.55, 4.6, 0.45);
+  furn(1.0, 0.06, 2.2, 0x8a6a3a, -21.4, 0.75, 8.8); furn(0.9, 0.72, 0.1, 0x5a3a22, -21.4, 0.37, 8.8); solid(g, -21.4, 8.8, 0.5, 1.1, 0.78);
+  for (const [dx, dz] of [[-0.85, -0.6], [-0.85, 0.6], [0.85, -0.6], [0.85, 0.6]]) { furn(0.45, 0.45, 0.45, 0x4a3a2a, -21.4 + dx, 0.23, 8.8 + dz); furn(0.08, 0.5, 0.45, 0x4a3a2a, -21.4 + dx * 1.27, 0.7, 8.8 + dz);
+    PRISON.indoor.push(Object.assign(W(-21.4 + dx, 8.8 + dz), { yaw: dx < 0 ? Math.PI / 2 : -Math.PI / 2, pose: 'sit', y: 0.08, via: lib.via })); }
+  for (let k = 0; k < 3; k++) furn(0.3, 0.05, 0.22, pick([0x8a2a2a, 0x2a4a7a, 0xe8e0d0]), -21.4 + rand(-0.2, 0.2), 0.8, 8.2 + k * 0.6);   // open books
+  const globe = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), M(0x3a7aa8)); globe.position.set(-20.2, 1.15, 11.4); g.add(globe); furn(0.4, 0.9, 0.4, 0x5a3a22, -20.2, 0.45, 11.4);
+  decal(PT.L.quiet, 0.3, -19.32, 2.6, 7.2, Math.PI / 2, g);
+  loot(-21.4, 9.2, 0.78, 'office');
+
+  // ===== INFIRMARY (north-east) =====
+  const inf = building(19, PH - T / 2, 14, 21.6, 'w', PT.L.infirmary, { skip: ['e'], h: 3.8 });
+  tplane(5.4, 7.0, PT.tiles, 21.85, 0.088, 17.8, g, 1);
+  for (const x of [20.3, 22.9]) {   // hospital beds with curtains between them
+    furn(0.95, 0.55, 2.0, 0xe8e8e4, x, 0.45, 20.1); furn(0.9, 0.12, 1.2, 0x5a8ab8, x, 0.78, 19.8); furn(0.6, 0.1, 0.35, 0xffffff, x, 0.8, 20.85); furn(0.95, 0.6, 0.06, steel, x, 0.85, 21.15);
+    solid(g, x, 20.1, 0.48, 1.0, 0.72);
   }
-  // the guards' booth inside the gate
-  box(3, 2.8, 3, 0x7a8a9a, -20, 1.4, -10, g); box(3.2, 0.2, 3.2, dark, -20, 2.9, -10, g);
-  for (const [x, z, w, d] of [[-20, -8.48, 2.2, 0.05], [-18.48, -10, 0.05, 2.2], [-21.52, -10, 0.05, 2.2]]) box(w, 1.0, d, BEFORE ? 0x9ac0d8 : 0x2a3038, x, 1.8, z, g);
+  furn(0.04, 2.0, 2.2, 0xa8d0d8, 21.6, 1.3, 20.1); furn(0.04, 0.04, 2.3, steel, 21.6, 2.33, 20.1);
+  furn(0.04, 1.8, 0.04, steel, 24.0, 0.9, 19.0); furn(0.2, 0.3, 0.06, 0xd8eef0, 24.0, 1.7, 19.0);   // drip stand
+  furn(0.5, 1.8, 1.2, 0xf0f0ec, 24.2, 0.9, 15.2); furn(0.06, 0.35, 0.1, 0xc0201a, 23.93, 1.5, 15.2); furn(0.06, 0.1, 0.35, 0xc0201a, 23.93, 1.5, 15.2); solid(g, 24.2, 15.2, 0.25, 0.6, 1.8);   // medicine cupboard with a red cross
+  furn(1.2, 0.75, 0.6, 0xd8d4c8, 21.5, 0.38, 14.7); furn(0.4, 0.3, 0.05, 0x1a1a1a, 21.5, 0.95, 14.55); solid(g, 21.5, 14.7, 0.6, 0.3, 0.76);   // desk
+  furn(0.35, 0.05, 0.35, 0x2a2a2a, 20.0, 0.06, 15.2); furn(0.04, 1.1, 0.04, 0x2a2a2a, 20.0, 0.6, 15.05);   // scales
+  PRISON.indoor.push(Object.assign(W(20.3, 20.6), { yaw: Math.PI, pose: 'lie', y: 0.66, via: [...inf.via, W(21.1, 19.2)], sick: true }));
+  loot(21.5, 15.2, 0.08, 'medical'); loot(24.2, 16.3, 0.08, 'medical');
+
+  // ===== WORKSHOP (south-west): where the prisoners make number plates for cars =====
+  const shop = building(-PH + T / 2, -16, -22.6, -13.4, 'e', PT.L.shop, { skip: ['w'], h: 4.2 });
+  for (const z of [-20.6, -16]) {
+    furn(3.2, 0.08, 1.0, 0x9a7a4a, -20, 0.9, z); for (const [a, b] of [[-1.5, -0.4], [1.5, -0.4], [-1.5, 0.4], [1.5, 0.4]]) furn(0.08, 0.9, 0.08, metal, -20 + a, 0.45, z + b);
+    furn(0.25, 0.2, 0.2, 0x3a5a8a, -21.2, 1.04, z); solid(g, -20, z, 1.6, 0.5, 0.94);
+    PRISON.indoor.push(Object.assign(W(-19.2, z + 0.85), { yaw: Math.PI, pose: 'stand', via: shop.via, work: true }));
+    for (let k = 0; k < 5; k++) furn(0.3, 0.02, 0.15, pick([0xf0f0e8, 0xf0d040]), -20.4 + k * 0.35, 0.95, z + rand(-0.2, 0.2));   // number plates
+  }
+  furn(0.08, 1.6, 3.6, 0x8a6a4a, -24.3, 1.8, -18.3);   // the board with the tools hanging on it
+  for (let k = 0; k < 9; k++) furn(0.05, rand(0.25, 0.5), rand(0.06, 0.12), pick([0xc0201a, 0x2a2a2a, 0x8a8e90, 0xe8c020]), -24.22, rand(1.3, 2.3), -19.8 + k * 0.38);
+  furn(1.6, 1.8, 1.2, 0x7a8a9a, -17.6, 0.9, -21.6); furn(0.4, 0.4, 0.8, 0x2a2a2a, -17.6, 1.9, -21.6); solid(g, -17.6, -21.6, 0.8, 0.6, 1.8);   // the number plate press
+  for (let k = 0; k < 6; k++) furn(0.3, 0.06, 0.15, 0xf0f0e8, -17.4, 0.05 + k * 0.06, -20.5);
+  for (let k = 0; k < 5; k++) furn(0.1, 0.1, 2.4, 0xb08a5a, -23.8, 0.05 + k * 0.1, -14.8);   // planks
+  furn(0.6, 0.35, 0.3, 0xc0201a, -18.4, 0.18, -14.1);   // red tool box
+  for (let k = 0; k < 3; k++) furn(0.22, 0.28, 0.22, pick([0xe8e8e0, 0x3a6a3a, 0x2a4a7a]), -23.9 + k * 0.3, 0.14, -21.9);   // paint tins
+  decal(PT.L.staff, 0.25, -16.17, 2.0, -16.5, Math.PI / 2, g);
+  loot(-20, -20.6, 0.94, 'tools'); loot(-18.4, -14.6, 0.08, 'tools');
+
+  // ===== the guards' booth inside the gate =====
+  tbox(3, 2.8, 3, PT.paint, -20, 1.4, -10, g); box(3.3, 0.2, 3.3, dark, -20, 2.9, -10, g);
+  for (const [x, z, w, d] of [[-20, -8.48, 2.2, 0.05], [-18.48, -10, 0.05, 2.2], [-21.52, -10, 0.05, 2.2]]) box(w, 1.0, d, glass, x, 1.8, z, g);
   solid(g, -20, -10, 1.5, 1.5, 3);
-  if (!BEFORE) shopSpots.push({ x: PX - 20, z: PZ - 7.8, y: 0.08, loot: 'tools' }, { x: PX - 17.5, z: PZ - 10, y: 0.08, loot: 'medical' });
-  // the yard: a basketball court, benches, picnic tables, weights and lamp posts
-  for (const [x, z, w, d] of [[0, -11, 14, 0.12], [0, -23, 14, 0.12], [-7, -17, 0.12, 12], [7, -17, 0.12, 12], [0, -17.5, 4, 0.12]]) box(w, 0.02, d, 0xe8e8e0, x, 0.085, z, g);
-  box(0.2, 3.3, 0.2, metal, 0, 1.65, -23.6, g); box(0.12, 0.12, 1.0, metal, 0, 3.25, -23.1, g); obstacles.push({ x: PX, z: PZ - 23.6, r: 0.2 });
+  loot(-20, -7.8, 0.08, 'tools'); loot(-17.5, -10, 0.08, 'medical');
+
+  // ===== the yard =====
+  // basketball court (asphalt) with lines and a hoop
+  tplane(15, 13, PT.asphalt, 0, 0.082, -17, g, 2);
+  for (const [x, z, w, d] of [[0, -10.6, 14.8, 0.1], [0, -23.4, 14.8, 0.1], [-7.4, -17, 0.1, 12.8], [7.4, -17, 0.1, 12.8], [0, -19.5, 4, 0.1], [-2, -21.5, 0.1, 4], [2, -21.5, 0.1, 4]]) box(w, 0.02, d, 0xe8e8e0, x, 0.095, z, g);
+  box(0.2, 3.3, 0.2, metal, 0, 1.65, -23.9, g); box(0.12, 0.12, 1.3, metal, 0, 3.25, -23.3, g); obstacles.push({ x: PX, z: PZ - 23.9, r: 0.2 });
   box(1.8, 1.05, 0.08, 0xf0f0f0, 0, 3.45, -22.6, g); box(0.6, 0.45, 0.02, 0xc0392b, 0, 3.3, -22.55, g);
   for (const [x, z, w, d] of [[0, -22.05, 0.5, 0.04], [0, -22.5, 0.5, 0.04], [-0.23, -22.28, 0.04, 0.45], [0.23, -22.28, 0.04, 0.45]]) box(w, 0.04, d, 0xe06a1a, x, 3.05, z, g);
-  PRISON.sits = [];
+  if (BEFORE) box(0.24, 0.24, 0.24, 0xe06a1a, 3, 0.21, -15, g);   // a basketball
+  // bleachers to watch the game
+  for (let k = 0; k < 3; k++) { const top = 0.45 * (k + 1), x = 9.4 + k * 0.9; box(0.9, top, 8, k % 2 ? 0x8a8e90 : 0x9aa0a4, x, top / 2, -17, g); solid(g, x, -17, 0.45, 4, top);
+    for (let z = -20.2; z <= -13.8; z += 1.6) PRISON.sits.push(Object.assign(W(x - 0.1, z), { yaw: -Math.PI / 2, pose: 'sit', rest: true, y: top - 0.42 })); }
+  // benches and picnic tables
   const bench = (x, z, r) => {
     const b = new THREE.Group(); b.position.set(x, 0, z); b.rotation.y = r; g.add(b);
-    box(1.8, 0.08, 0.42, wood, 0, 0.46, 0, b); for (const s of [-0.75, 0.75]) box(0.08, 0.44, 0.4, metal, s, 0.22, 0, b);
+    box(1.8, 0.08, 0.42, wood, 0, 0.46, 0, b); box(1.8, 0.35, 0.06, wood, 0, 0.75, -0.2, b); for (const s of [-0.75, 0.75]) box(0.08, 0.44, 0.4, metal, s, 0.22, 0, b);
     solid(b, 0, 0, 0.9, 0.21, 0.5);
-    for (const s of [-0.45, 0.45]) { const c = Math.cos(r), sn = Math.sin(r), lx = s, lz = -0.05;   // where you sit (facing the front of the bench)
+    for (const s of [-0.45, 0.45]) { const c = Math.cos(r), sn = Math.sin(r), lx = s, lz = -0.05;
       PRISON.sits.push({ x: PX + x + lx * c + lz * sn, z: PZ + z - lx * sn + lz * c, yaw: r, pose: 'sit', rest: true }); }
   };
-  bench(-8, -3, 0); bench(8, -3, 0); bench(-14, 6, Math.PI / 2); bench(14, 6, -Math.PI / 2);
-  for (const [x, z] of [[-6, 10], [6, 10]]) {
+  bench(-8, -4, 0); bench(8, -4, 0); bench(-3, -7.5, Math.PI); bench(3, -7.5, Math.PI);
+  for (const [x, z] of [[-6, 9.5], [6, 9.5]]) {
     box(1.8, 0.08, 0.85, wood, x, 0.76, z, g); box(0.1, 0.72, 0.6, metal, x, 0.38, z, g);
-    for (const s of [-1, 1]) box(1.8, 0.06, 0.28, wood, x, 0.45, z + s * 0.7, g);
+    for (const s of [-1, 1]) { box(1.8, 0.06, 0.28, wood, x, 0.45, z + s * 0.7, g); for (const q of [-0.45, 0.45]) PRISON.sits.push(Object.assign(W(x + q, z + s * 0.72), { yaw: s > 0 ? Math.PI : 0, pose: 'sit', y: 0.075 })); }
     solid(g, x, z, 0.9, 0.85, 0.8);
   }
-  box(0.4, 0.45, 1.3, 0x2a2a2a, 14, 0.23, -8, g); box(1.8, 0.05, 0.05, 0x8a8a8a, 14, 1.0, -8.4, g);   // weight bench and a barbell
-  for (const s of [-0.75, 0.75]) box(0.08, 0.45, 0.45, 0x1a1a1a, 14 + s, 1.0, -8.4, g);
-  for (const s of [-0.6, 0.6]) box(0.06, 0.9, 0.06, 0x8a8a8a, 14 + s, 0.5, -8.4, g);
-  solid(g, 14, -8, 0.3, 0.65, 0.47);
-  for (const [x, z] of [[-12, 0], [12, 0]]) { box(0.2, 7, 0.2, metal, x, 3.5, z, g); box(0.9, 0.3, 0.45, 0x2a2a2a, x, 7.05, z, g); obstacles.push({ x: PX + x, z: PZ + z, r: 0.2 }); }
-  if (!BEFORE) {   // the apocalypse: mess everywhere
-    for (let i = 0; i < 10; i++) box(rand(0.3, 0.9), 0.05, rand(0.3, 0.9), pick([0xdcd8c8, 0xd8661c, 0x5a3a2a]), rand(-18, 18), 0.1, rand(-18, 16), g).rotation.y = rand(0, 3);
+  // concrete chess tables
+  for (const [x, z] of [[-10, 3], [9, 4]]) {
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.08, 12), M(0xa8a49c)); t.position.set(x, 0.78, z); t.castShadow = true; g.add(t);
+    furn(0.3, 0.75, 0.3, 0xa8a49c, x, 0.38, z); obstacles.push({ x: PX + x, z: PZ + z, r: 0.52 });
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) furn(0.12, 0.005, 0.12, (i + j) % 2 ? 0x1a1a1a : 0xf0f0e8, x - 0.18 + i * 0.12, 0.825, z - 0.18 + j * 0.12);
+    for (const s of [-1, 1]) { const st = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.45, 8), M(0xa8a49c)); st.position.set(x, 0.23, z + s * 0.85); st.castShadow = true; g.add(st);
+      PRISON.sits.push(Object.assign(W(x, z + s * 0.85), { yaw: s > 0 ? Math.PI : 0, pose: 'sit', y: 0.075 })); }
   }
-  // outside: a sign by the road and a prison van
-  addSign(PX - PH - 10, PZ + 6.5, BEFORE ? 'STATE\nPRISON' : 'PRISON\nKEEP OUT', '#222', Math.PI / 2);
+  // the gym: a rubber mat, weight benches, a pull-up bar, a punching bag
+  box(8, 0.03, 10, 0x2a2a2e, 19.2, 0.09, -17.4, g);
+  decal(PT.L.gym, 0.4, 19.2, 3.4, -PH + T / 2 + 0.02, 0, g);
+  for (const z of [-20.5, -16]) {
+    box(0.4, 0.45, 1.3, 0x2a2a2a, 17, 0.23, z, g); box(1.8, 0.05, 0.05, 0x8a8a8a, 17, 1.0, z - 0.4, g);
+    for (const s of [-0.75, 0.75]) { box(0.08, 0.45, 0.45, 0x1a1a1a, 17 + s, 1.0, z - 0.4, g); box(0.06, 0.9, 0.06, 0x8a8a8a, 17 + s * 0.8, 0.5, z - 0.4, g); }
+    solid(g, 17, z, 0.3, 0.65, 0.47);
+    PRISON.gym.push(Object.assign(W(17, z + 0.9), { yaw: Math.PI, pose: 'stand', hoop: true }));
+  }
+  for (const s of [-0.9, 0.9]) box(0.1, 2.5, 0.1, metal, 21 + s, 1.25, -13.4, g);   // pull-up bar
+  box(1.9, 0.06, 0.06, metal, 21, 2.45, -13.4, g); obstacles.push({ x: PX + 20.1, z: PZ - 13.4, r: 0.1 }, { x: PX + 21.9, z: PZ - 13.4, r: 0.1 });
+  PRISON.gym.push(Object.assign(W(21, -13.9), { yaw: 0, pose: 'stand', hoop: true }));
+  box(0.1, 2.8, 0.1, metal, 22.4, 1.4, -20.5, g); box(1.2, 0.08, 0.08, metal, 21.9, 2.8, -20.5, g);   // punching bag
+  const bag = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.0, 10), M(0x8a2a1a)); bag.position.set(21.4, 1.9, -20.5); bag.castShadow = true; g.add(bag);
+  obstacles.push({ x: PX + 21.4, z: PZ - 20.5, r: 0.25 }, { x: PX + 22.4, z: PZ - 20.5, r: 0.1 });
+  PRISON.gym.push(Object.assign(W(20.6, -20.5), { yaw: Math.PI / 2, pose: 'stand', hoop: true }));
+  for (let k = 0; k < 6; k++) { box(0.3, 0.12, 0.12, 0x2a2a2a, 23.6, 0.35, -15 + k * 0.4, g); }
+  box(0.5, 0.3, 2.6, 0x5a5a5a, 23.6, 0.15, -14, g);   // dumbbells on a rack
+  // the garden: raised beds with vegetables, a watering can
+  for (const x of [-14.5, -12.3, -10.1]) {
+    box(1.4, 0.5, 5.5, 0x6a4a2a, x, 0.25, -19, g); box(1.25, 0.06, 5.35, 0x3a2a1a, x, 0.5, -19, g); solid(g, x, -19, 0.7, 2.75, 0.5);
+    for (let z = -21.2; z <= -16.8; z += 0.55) { const c = pick([0x3a7a2a, 0x4a8a3a, 0x2a6a2a]); box(0.35, rand(0.2, 0.45), 0.35, c, x + rand(-0.3, 0.3), 0.7, z, g); if (Math.random() < 0.3) box(0.12, 0.12, 0.12, pick([0xc0201a, 0xe8a020]), x + rand(-0.3, 0.3), 0.85, z, g); }
+  }
+  box(0.35, 0.3, 0.2, 0x2a8a4a, -9, 0.15, -15.4, g); box(0.25, 0.04, 0.04, 0x2a8a4a, -8.75, 0.3, -15.4, g);
+  // phones, a drinking fountain, bins, fire hydrants, loudspeakers on poles and lamp posts
+  box(0.5, 0.9, 0.4, 0xb8bcbe, 4, 0.45, 12.6, g); obstacles.push({ x: PX + 4, z: PZ + 12.6, r: 0.3 });
+  for (const [x, z] of [[-13, -6], [11, -6], [-9, 12.4], [9, 12.4], [-3, 0.5], [13.6, -11]]) { box(0.55, 0.85, 0.55, 0x3a4a3a, x, 0.43, z, g); box(0.6, 0.06, 0.6, 0x2a3a2a, x, 0.87, z, g); obstacles.push({ x: PX + x, z: PZ + z, r: 0.32 }); }
+  for (const [x, z] of [[-14, -11], [12.5, 11.5]]) { box(0.3, 0.7, 0.3, 0xc0201a, x, 0.35, z, g); box(0.4, 0.12, 0.12, 0xc0201a, x, 0.5, z, g); obstacles.push({ x: PX + x, z: PZ + z, r: 0.2 }); }
+  for (const [x, z] of [[0, -9.6], [-16, 0]]) { box(0.14, 5.5, 0.14, metal, x, 2.75, z, g); for (const s of [-1, 1]) box(0.3, 0.3, 0.5, 0x8a8e90, x + s * 0.2, 5.3, z, g); obstacles.push({ x: PX + x, z: PZ + z, r: 0.15 }); }
+  for (const [x, z] of [[-12, 0], [12, 0], [-12, -14], [4, 6]]) { box(0.2, 7, 0.2, metal, x, 3.5, z, g); box(0.9, 0.3, 0.45, 0x2a2a2a, x, 7.05, z, g); obstacles.push({ x: PX + x, z: PZ + z, r: 0.2 }); }
+  if (old) {   // the apocalypse: mess everywhere
+    for (let i = 0; i < 40; i++) box(rand(0.3, 0.9), 0.05, rand(0.3, 0.9), pick([0xdcd8c8, 0xd8661c, 0x5a3a2a, 0xe8e0c8, 0x7a8a9a]), rand(-15, 13), 0.1, rand(-22, 12), g).rotation.y = rand(0, 3);
+    for (let i = 0; i < 6; i++) { const b = box(0.55, 0.85, 0.55, 0x3a4a3a, rand(-12, 12), 0.3, rand(-8, 11), g); b.rotation.set(Math.PI / 2, rand(0, 3), 0); }   // knocked-over bins
+  }
+  PRISON.yard = { x0: -13.5, x1: 12, z0: -8.8, z1: 11.6 };
+
+  // ---------- outside the fences: the gatehouse, the dogs, the visitor center and the parking lot ----------
+  // checkpoint booth and the barrier across the road
+  tbox(2.5, 2.7, 2.5, PT.paint, -41, 1.35, -7, g); box(2.8, 0.2, 2.8, dark, -41, 2.8, -7, g); solid(g, -41, -7, 1.25, 1.25, 2.9);
+  for (const [x, z, w, d] of [[-41, -5.73, 2, 0.05], [-39.73, -7, 0.05, 2], [-42.27, -7, 0.05, 2]]) box(w, 0.9, d, glass, x, 1.7, z, g);
+  box(0.3, 1.1, 0.3, 0x2a2a2a, -40.4, 0.55, -4.7, g); obstacles.push({ x: PX - 40.4, z: PZ - 4.7, r: 0.2 });
+  const arm = box(0.12, 0.12, 8, 0xe8e8e0, -40.4, 1.0, -0.8, g); if (BEFORE) { arm.rotation.x = -1.35; arm.position.set(-40.4, 4.85, -4.3); } else { arm.rotation.set(0.3, 0.2, 0.1); arm.position.set(-41.5, 0.4, -1.5); }
+  decal(PT.L.stop, 0.4, -42.28, 2.2, -7, -Math.PI / 2, g);
+  for (const x of [-46, -60]) for (let z = -3.6; z < 3.7; z += 0.9) box(0.3, 0.08, 0.85, Math.round((z + 3.6) / 0.9) % 2 ? 0x1a1a1a : 0xe8c020, x, 0.1, z, g);   // speed bumps
+  if (old) loot(-41, -7, 0.08, 'junk');
+  // the dog kennel: a pen with two dog houses
+  tplane(6, 6, PT.floor, -43, 0.06, -19, g, 4);
+  for (const [ax, az, bx, bz] of [[-46, -22, -40, -22], [-46, -22, -46, -16], [-40, -22, -40, -16], [-46, -16, -44, -16], [-42.6, -16, -40, -16]]) {
+    chainPanel(g, ax, az, bx, bz, 0.05, 1.9).castShadow = false;
+    box(ax === bx ? 0.06 : Math.abs(bx - ax), 0.06, ax === bx ? Math.abs(bz - az) : 0.06, steel, (ax + bx) / 2, 1.95, (az + bz) / 2, g);
+    for (const [x, z] of [[ax, az], [bx, bz]]) box(0.08, 2.0, 0.08, steel, x, 1.0, z, g);
+  }
+  for (const x of [-45, -41.8]) { box(1.2, 0.9, 1.4, 0x8a5a2a, x, 0.45, -21, g); for (const s of [-1, 1]) { const r = box(0.9, 0.06, 1.5, 0x5a2a1a, x + s * 0.32, 1.1, -21, g); r.rotation.z = s * 0.65; } box(0.5, 0.55, 0.05, 0x1a1a1a, x, 0.3, -20.29, g); solid(g, x, -21, 0.6, 0.7, 0.9); }
+  for (const x of [-44, -43]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.1, 10), M(0xb0201a)); b.position.set(x, 0.1, -17); g.add(b); }
+  decal(PT.L.dogs, 0.35, -43, 1.4, -15.96, 0, g);
+  PRISON.kennel = [W(-44.3, -19.2), W(-42, -18.4)]; PRISON.kennelDoor = W(-43.3, -15.2);
+  // the visitor center (with offices for the boss of the prison)
+  const vc = texturedBox(14, 6.5, 12, 'concrete', 0, 0, 3.2); vc.position.set(-51, 3.25, 13); g.add(vc); solid(g, -51, 13, 7, 6, 6.5);
+  box(14.2, 0.4, 12.2, 0x6a6a66, -51, 6.7, 13, g);
+  box(4, 0.25, 2.2, 0x5a5e62, -51, 3.1, 5.9, g); for (const s of [-1.8, 1.8]) box(0.15, 3.1, 0.15, 0x5a5e62, -51 + s, 1.55, 5.0, g);   // the porch roof over the doors
+  box(2.4, 2.4, 0.1, glass, -51, 1.2, 6.97, g); box(0.08, 2.4, 0.12, 0x2a2a2a, -51, 1.2, 6.97, g);   // glass doors
+  box(4, 0.15, 1.2, 0xa8a49c, -51, 0.075, 6.4, g);   // the step
+  decal(PT.L.visitor, 0.6, -51, 3.7, 6.93, Math.PI, g);
+  for (const x of [-47, -55]) { box(1.6, 0.5, 0.8, 0x8a6a4a, x, 0.25, 6.4, g); box(1.3, 0.6, 0.6, 0x3a7a2a, x, 0.75, 6.4, g); solid(g, x, 6.4, 0.8, 0.4, 0.5); }   // planters with bushes
+  for (const [x, z] of [[-49, 18], [-53, 9]]) { box(1.4, 1.0, 1.0, 0xb8bcbe, x, 7.4, z, g); }
+  // flag pole
+  box(0.12, 10, 0.12, 0xd8d8d8, -45.5, 5, 5.5, g); obstacles.push({ x: PX - 45.5, z: PZ + 5.5, r: 0.12 });
+  const flag = box(0.04, 1.2, 1.9, 0x1d3557, -45.5, 9.2, 4.5, g); box(0.05, 0.5, 0.5, 0xe8c020, -45.5, 9.2, 4.3, g); flag.castShadow = false;
+  // the parking lot
+  tplane(16, 22, PT.asphalt, -58, 0.07, -15, g, 2);
+  for (let x = -65; x <= -51; x += 2.6) { box(0.1, 0.02, 4.8, 0xe8e8e0, x, 0.085, -8.6, g); box(0.1, 0.02, 4.8, 0xe8e8e0, x, 0.085, -21.4, g); }
+  for (let x = -63.7; x < -51; x += 2.6) { box(1.4, 0.15, 0.25, 0xa8a49c, x, 0.13, -6.4, g); box(1.4, 0.15, 0.25, 0xa8a49c, x, 0.13, -23.6, g); }
+  box(0.2, 8, 0.2, 0x6a6e70, -58, 4, -15, g); box(2.4, 0.2, 0.3, 0x2a2a2a, -58, 7.9, -15, g); obstacles.push({ x: PX - 58, z: PZ - 15, r: 0.15 });
+  PRISON.noGrass = [{ x0: -67, x1: -36, z0: -27, z1: 20 }];
+  // signs along the road, and cars in the parking lot
+  addSign(PX - 72, PZ + 6.5, BEFORE ? 'STATE\nPRISON' : 'PRISON\nKEEP OUT', '#222', Math.PI / 2);
+  addSign(PX - 95, PZ - 6.5, BEFORE ? 'NO HITCH-\nHIKERS' : 'DO NOT\nENTER', '#9a0a0a', Math.PI / 2);
   addSign(CITY + 12, 6.5, 'PRISON\n→', '#222', Math.PI / 2);
-  if (BEFORE) addCar(PX - PH - 7, PZ - 9, 0, 'van', false, 0xf0f0f0);
-  else addCar(PX - PH - 9, PZ - 7, rand(0, 6), 'van');
+  if (BEFORE) {
+    addCar(PX - 61.0, PZ - 9, Math.PI / 2, 'van', false, 0xf0f0f0);
+    for (const [x, z] of [[-55.8, -9], [-53.2, -21], [-63.6, -21], [-58.4, -21]]) addCar(PX + x, PZ + z, Math.PI / 2 + pick([0, Math.PI]));
+  } else {
+    addCar(PX - 60, PZ - 10, rand(0, 6), 'van');
+    for (let i = 0; i < 3; i++) addCar(PX + rand(-64, -52), PZ + rand(-22, -9), rand(0, 6));
+  }
 }
-function inPrisonArea(x, z, m = 0) { return cheb(x - PRISON.x, z - PRISON.z) < PRISON.h + m; }
-occupied.push({ x: PRISON.x, z: PRISON.z, r: PRISON.h * 1.5 });
+function inPrisonArea(x, z, m = 0) { return cheb(x - PRISON.x, z - PRISON.z) < PRISON.h + m; }          // inside the big wall
+function inPrisonFence(x, z, m = 0) { return cheb(x - PRISON.x, z - PRISON.z) < PRISON.fence + m; }     // inside the outside fence
+occupied.push({ x: PRISON.x - 12, z: PRISON.z, r: 72 });
 addPrison();
 for (const [x, z] of [[150, 140], [-210, 190], [230, -200]]) { occupied.push({ x, z, r: 8 }); addWaterTower(x, z); }
 let houses = 0;
 for (let t = 0; t < 300 && houses < 30; t++) { const s = findSpot(8); if (s && addHouse(...s)) houses++; }
 // cars left on the highways, and a few out in the fields
 for (let i = 0; i < (BEFORE ? 0 : 26); i++) {
-  const along = pick([-1, 1]) * rand(CITY + 10, HW_END - 8), side = rand(-2.6, 2.6), onX = Math.random() < 0.5;
+  let along = pick([-1, 1]) * rand(CITY + 10, HW_END - 8), side = rand(-2.6, 2.6), onX = Math.random() < 0.5;
+  if (onX && along > PRISON.x - PRISON.fence - 40) along = rand(CITY + 10, PRISON.x - PRISON.fence - 40);   // (the east highway ends at the prison)
   addCar(onX ? along : side, onX ? side : along, (onX ? 0 : Math.PI / 2) + pick([0, Math.PI]) + rand(-0.6, 0.6));
 }
 // the highways end at the mountains: road blocks and a sign
-for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+for (const [sx, sz] of [[-1, 0], [0, 1], [0, -1]]) {   // (not east: that one ends at the prison)
   const e = HW_END - 1.5, r = sx ? Math.PI / 2 : 0;
   for (const o of [-3, 0, 3]) addBarrier(sx * e + (sz ? o : 0), sz * e + (sx ? o : 0), r);
   addSign(sx * (e - 3) + (sz ? 6 : 0), sz * (e - 3) + (sx ? 6 : 0), BEFORE ? 'DEAD\nEND' : 'ROAD\nCLOSED', '#9a0a0a');
@@ -2418,7 +2951,7 @@ for (let i = 0; i < 120; i++) {
 function grassy(x, z, roadGap) {
   if (roadDist(x, z) < roadGap) return false;
   if (mountainAt(x, z) > 0.2) return false;   // no grass on the rocky mountains
-  if (inPrisonArea(x, z, 1)) return false;    // (or on the concrete in the prison)
+  if (inPrisonFence(x, z, 3) || PRISON.noGrass.some(r => x - PRISON.x > r.x0 && x - PRISON.x < r.x1 && z - PRISON.z > r.z0 && z - PRISON.z < r.z1)) return false;    // (or on the concrete and gravel at the prison)
   if (!inCity(x, z, 3)) return true;
   return parkRects.some(p => Math.abs(x - p.x) < p.h && Math.abs(z - p.z) < p.h && Math.abs(x - p.x) > 1.4 && Math.abs(z - p.z) > 1.4 && Math.hypot(x - p.x, z - p.z) > 3.6);
 }
@@ -3389,6 +3922,26 @@ const Sound = (() => {
     v.done(0.8);
   }
 
+  // ---------- THE PRISON: guard dogs barking, and scraping at the wall with a spoon ----------
+  function bark(p) {   // "WOOF! WOOF!"
+    const v = voice(p.x, (p.y || 0) + 0.7, p.z, 70, 0.8); if (!v) return;
+    for (let i = 0; i < 2; i++) {
+      const t = v.t + i * rand(0.2, 0.26), d = rand(0.12, 0.16), f = rand(250, 320);
+      const o = osc('sawtooth', f, t, d); o.frequency.linearRampToValueAtTime(f * 1.25, t + d * 0.3); o.frequency.linearRampToValueAtTime(f * 0.6, t + d);
+      const n = noise(t, d), F1 = filter('bandpass', 700, 2), F2 = filter('bandpass', 1500, 3), nb = filter('bandpass', 1100, 1.2), eg = gain(0), ng = gain(0.6);
+      env(eg.gain, t, 0.008, d - 0.05, 0.05, 2.2);
+      o.connect(F1).connect(eg); o.connect(F2).connect(eg); n.connect(nb).connect(ng).connect(eg); eg.connect(v.in);
+    }
+    v.done(0.8);
+  }
+  function dig() {
+    const v = me(0.4, 12); if (!v) return;
+    const n = noise(v.t, 0.3), bp = filter('bandpass', rand(1400, 2600), 2.5), eg = gain(0);
+    env(eg.gain, v.t, 0.03, 0.14, 0.1, 1.4);
+    n.connect(bp).connect(eg).connect(v.in);
+    v.done(0.45);
+  }
+
   // ---------- PEOPLE (before the outbreak): talking (a little babble, like in cartoons) and snoring ----------
   function talk(p, pitch = 1, loud = false) {
     const v = voice(p.x, p.y + 1.5, p.z, loud ? 40 : 18, loud ? 0.6 : 0.32); if (!v) return;
@@ -3485,7 +4038,7 @@ const Sound = (() => {
   }
   let volume = +(localStorage.getItem('zs-vol') ?? 0.7);
   function setVolume(v) { volume = v; localStorage.setItem('zs-vol', v); }
-  return { start, update, zombie, rasp, zstep, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, honk, cars, siren, alarm, register, talk, snore, toggleMute, setVolume, getVolume: () => volume };
+  return { start, update, zombie, rasp, zstep, meow, hiss, squeak, caw, flap, pickup, bite, healed, swing, hit, drop, click, nope, honk, cars, siren, alarm, register, talk, snore, bark, dig, toggleMute, setVolume, getVolume: () => volume, isMuted: () => muted };
 })();
 
 // =====================================================================
@@ -4601,7 +5154,7 @@ function restart(first = false) {
   vel.set(0, 0, 0);
   if (fresh && !BEFORE) for (let i = 0; i < 6; i++) spawnZombie();   // (no zombies yet before the outbreak)
   if (fresh && !BEFORE) for (let i = 0; i < 6; i++) {   // the prisoners at the prison turned into zombies too
-    const x = PRISON.x + rand(-18, 18), z = PRISON.z + rand(-18, 14);
+    const x = PRISON.x + rand(PRISON.yard.x0, PRISON.yard.x1), z = PRISON.z + rand(PRISON.yard.z0, PRISON.yard.z1);
     addZombie(Math.floor(Math.random() * 2147483646) + 1, `${MP.on ? MP.id : 0}.${++net.zid}`, x, groundAt(x, z), z, rand(0, 6.28));
   }
   // you start with a baseball bat and 2 apples
@@ -4964,7 +5517,8 @@ function update(dt) {
       const cx = clamp(lx, -room.hw + 0.3, room.hw - 0.3), cz = clamp(lz, -room.hd + 0.3, room.hd - 0.3);
       want.x = room.x + cx * c + cz * s; want.z = room.z - cx * s + cz * c;
       want.y = Math.min(want.y, ceilingAbove(want.x, want.z, player.position.y) - 0.2);
-    } else {
+    }
+    {   // in a prison cell: don't go out through the walls of the cell either
       const P = player.position, b = camBoxes.find(b => P.x > b.x0 && P.x < b.x1 && P.z > b.z0 && P.z < b.z1);
       if (b) { want.x = clamp(want.x, b.x0, b.x1); want.z = clamp(want.z, b.z0, b.z1); }
     }
@@ -5423,6 +5977,51 @@ function bubbleTexture(text, shout) {
   bubbleTex.set(key, t);
   return t;
 }
+// ---------- REAL VOICES: people say their words out loud, in English (with the computer's own voices) ----------
+// Only the person talking closest to you is heard (if everybody talked at once you couldn't understand anyone).
+const Speech = (() => {
+  const S = window.speechSynthesis;
+  if (!S || !window.SpeechSynthesisUtterance) return { say: () => false, stop() {} };
+  let voices = [], cur = null;
+  const load = () => {
+    const all = S.getVoices(), en = all.filter(v => /^en([-_]|$)/i.test(v.lang));
+    const us = en.filter(v => /^en[-_]us/i.test(v.lang));
+    voices = (us.length >= 2 ? us : en);
+  };
+  load();
+  if (S.addEventListener) S.addEventListener('voiceschanged', load); else S.onvoiceschanged = load;
+  const FEMALE = /zira|hazel|susan|aria|jenny|libby|sonia|female|samantha|karen|moira|tessa|fiona|victoria|catherine|emma|michelle|ava|allison|ana|natasha|clara|heera|linda|eva|sara/i;
+  const voiceFor = p => {   // each person keeps their own voice (a man's or a woman's)
+    if (p.voiceOf && voices.includes(p.voiceOf)) return p.voiceOf;
+    const girl = (p.pitch || 1) > 1.1, mine = voices.filter(v => FEMALE.test(v.name) === girl);
+    p.voiceOf = pick(mine.length ? mine : voices) || null;
+    return p.voiceOf;
+  };
+  return {
+    // returns false if the computer can't talk (then we use the cartoon "babble" sound instead)
+    say(text, p, loud, dist) {
+      if (!voices.length) return false;
+      if (Sound.isMuted() || !playing) return true;
+      const words = text.replace(/[^\p{L}\p{N}\s.,!?'’-]/gu, ' ').replace(/\s+/g, ' ').trim();
+      if (!words || /^(z\s*)+[.\s]*$/i.test(words)) return true;
+      const range = loud ? 45 : 20, vol = (1 - dist / range) * Sound.getVolume();
+      if (vol < 0.08) return true;
+      // someone is already talking: only interrupt them if this is louder (or much closer)
+      if (S.speaking && cur && !(loud && !cur.loud) && dist > cur.dist - 3) return true;
+      if (S.speaking) S.cancel();
+      const u = new SpeechSynthesisUtterance(words);
+      const v = voiceFor(p); if (v) { u.voice = v; u.lang = v.lang; }
+      u.pitch = clamp((p.pitch || 1) * (loud ? 1.08 : 1), 0.5, 1.8);
+      u.rate = loud ? 1.15 : clamp(0.9 + ((p.pitch || 1) - 0.8) * 0.3, 0.85, 1.1);
+      u.volume = clamp(vol * (loud ? 1 : 0.85), 0, 1);
+      const me = cur = { loud, dist };
+      u.onend = u.onerror = () => { if (cur === me) cur = null; };
+      S.speak(u);
+      return true;
+    },
+    stop() { cur = null; S.cancel(); },
+  };
+})();
 function say(p, text, secs = 2.6, shout = false, quiet = false) {
   if (!p.bubble) {
     p.bubble = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
@@ -5432,7 +6031,8 @@ function say(p, text, secs = 2.6, shout = false, quiet = false) {
   p.bubble.material.map = t; p.bubble.material.needsUpdate = true;
   p.bubble.scale.set(0.5 * t.userData.aspect, 0.5, 1);
   p.sayT = secs; p.talkT = quiet ? 0 : Math.min(secs, 0.5 + text.length * 0.05);
-  if (!quiet && Math.hypot(p.x - player.position.x, p.z - player.position.z) < (shout ? 45 : 20)) Sound.talk({ x: p.x, y: p.y, z: p.z }, p.pitch, shout);
+  const d = Math.hypot(p.x - player.position.x, p.z - player.position.z);
+  if (!quiet && d < (shout ? 45 : 20) && !Speech.say(text, p, shout, d)) Sound.talk({ x: p.x, y: p.y, z: p.z }, p.pitch, shout);
 }
 const CHAT = ["Nice day, isn't it?", 'Did you see the game last night?', 'I love this city!', "How's your family?", 'Have you tried the new pizza place?',
   'So much work today...', 'Look at that cute cat!', "I think it'll rain later.", 'My car is making a funny noise.', 'Haha, that is so funny!',
@@ -5651,6 +6251,7 @@ const keeperHere = sh => sh && sh.keeper && sh.keeper.act === 'work' && !sh.keep
 function findHint() {
   hint = null;
   if (!playing || dead) return;
+  const ph = prisonHint(); if (ph) { hint = ph; return; }
   const P = player.position, here = where(P.x, P.z, P.y), sh = here && here.L === 0 ? shopOf.get(here.r) : null;
   if (!sh) return;
   // at the counter: pay
@@ -6305,17 +6906,24 @@ function hitPerson(fx, fz, reach) {
   return true;
 }
 // =====================================================================
-//  THE PRISON (before the outbreak): guards, prisoners, and a gate that only opens now and then.
-//  Get caught by the police and you end up here. Serve your time... or try to escape!
+//  THE PRISON (before the outbreak): guards, guard dogs, prisoners, and gates that only open now and then.
+//  Get caught by the police and you end up here. Serve your time... or try to escape (it's really, really hard).
 // =====================================================================
-const prison = { gate: null, guards: [], inmates: [], alarmT: 0, gateT: rand(45, 70), openT: 0 };
-let jail = null;   // you're in prison: { t: seconds left, chase: is someone after you? }
+const prison = { gate: null, fences: [], fenceOpen: 0, guards: [], inmates: [], dogs: [], alarmT: 0, gateT: rand(45, 70), openT: 0, poster: null, hole: null, exit: null, pa: null, court: [] };
+let jail = null;   // you're in prison: { t: seconds left, chase: are they after you?, free, hidden: out through the tunnel and nobody knows yet, digT }
+let tunnel = 0;    // how much of the tunnel behind the poster in your cell is dug (0 to 1)
 const PL = (x, z) => ({ x: PRISON.x + x, z: PRISON.z + z });   // a spot in the prison, measured from its middle
-const GATE_IN = PL(-PRISON.h + 2.2, 0), GATE_OUT = PL(-PRISON.h - 2.8, 0);
+const GATE_IN = PL(-PRISON.h + 2.2, 0), GATE_OUT = PL(-PRISON.fence - 2.8, 0);
+const TUNNEL_OUT = PL(-14, PRISON.fence + 12);                 // where the tunnel comes out: in the field, north of the fences
+const CHASERS = new Set(['gate', 'patrol', 'check', 'perimeter']);   // the guards who run after you (the others stay and shout)
 const GUARD_LOOK = { top: 6, shirt: 7, pattern: 0, accent: 9, neck: 4, bottom: 0, pants: 3, shoes: 1, shoeColor: 11, hat: 1, hatColor: 11, pack: 0, gloves: 0, beard: 0, cheeks: 0 };
 const INMATE_LOOK = { top: 1, shirt: 8, pattern: 0, neck: 0, bottom: 0, pants: 11, shoes: 0, shoeColor: 9, pack: 0, gloves: 0, cheeks: 0, glasses: 0 };
 const INMATE_CHAT = ["I didn't do it!", 'Two more years...', 'The food here is terrible.', 'Wanna play basketball?', 'I miss my dog.', 'Shh, the guard is watching.',
-  "I'm getting out of here one day.", 'Nice day for the yard.', 'What are you in for?', 'They said the wall is being fixed...', 'Pass the ball!', 'Mm-hmm.', 'Same old, same old.'];
+  "I'm getting out of here one day.", 'Nice day for the yard.', 'What are you in for?', 'They found another tunnel last week.', 'Pass the ball!', 'Mm-hmm.', 'Same old, same old.',
+  'Nobody has ever escaped from here.', 'Have you seen those dogs? Huge!', 'I got a letter from my mom.', 'Meatloaf again...', 'I read three books this week.',
+  'The towers can see everything in the day.', 'Lights out at half past nine.', 'I made forty number plates today.', 'My cellmate snores SO loud.'];
+const MESS_CHAT = ['Pass the salt.', 'This meatloaf is cold.', 'Are you going to eat that?', 'Peas again?!', 'Not bad today, actually.', 'Mmm.', 'I want pizza.'];
+const MEAL = h => (h >= 7 && h < 8.25) || (h >= 12 && h < 13.25) || (h >= 18 && h < 19.25);   // breakfast, lunch and dinner
 function prisonPerson(base, extra) {
   const L = Object.assign(randomPersonLook(), base);
   const p = Object.assign(makePerson(L), { x: 0, y: 0, z: 0, yaw: 0, hx: 0, hz: 0, walkT: rand(0, 6), walkAmp: 0, sayT: 0, talkT: 0, angryT: 0, scaredT: 0, fleeT: 0,
@@ -6323,54 +6931,112 @@ function prisonPerson(base, extra) {
   p.root.visible = false;
   return p;
 }
+// a German shepherd (the guard dogs)
+function makeDog() {
+  const root = new THREE.Group(), bd = new THREE.Group(); root.add(bd);
+  const tan = 0xa8763e, blk = 0x2a2420;
+  box(0.3, 0.3, 0.85, tan, 0, 0.6, 0, bd); box(0.32, 0.13, 0.6, blk, 0, 0.72, -0.05, bd);                          // body, with a black back
+  box(0.24, 0.24, 0.26, tan, 0, 0.82, 0.5, bd); box(0.13, 0.11, 0.2, blk, 0, 0.76, 0.69, bd); box(0.05, 0.04, 0.03, 0x111111, 0, 0.8, 0.8, bd);   // head, snout, nose
+  for (const sx of [-1, 1]) { box(0.06, 0.14, 0.04, blk, sx * 0.08, 1.0, 0.45, bd).rotation.z = -sx * 0.15; box(0.03, 0.03, 0.01, 0x111111, sx * 0.06, 0.87, 0.635, bd); }   // ears up, eyes
+  const tail = new THREE.Group(); tail.position.set(0, 0.68, -0.42); tail.rotation.x = 0.7; bd.add(tail); box(0.06, 0.06, 0.4, tan, 0, 0, -0.2, tail);
+  bakeGroup(bd, animalMat); bakeGroup(tail, animalMat);
+  const legs = [];
+  for (const [x, z, ph] of [[-0.1, 0.32, 0], [0.1, 0.32, 1], [-0.1, -0.32, 1], [0.1, -0.32, 0]]) {
+    const lg = new THREE.Group(); lg.position.set(x, 0.47, z); root.add(lg); box(0.09, 0.47, 0.09, tan, 0, -0.235, 0, lg); bakeGroup(lg, animalMat); legs.push({ g: lg, ph });
+  }
+  return { root, bd, tail, legs, walkT: 0, x: 0, y: 0, z: 0, hx: 0, hz: 0, moving: false };
+}
 if (BEFORE) {
-  // the gate: bars that slide open along the outside of the wall
-  const gp = gatePanel(), mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const mesh = bakeWorld(gp, mat); mesh.position.set(PRISON.x - PRISON.h - 0.45, 0, PRISON.z); scene.add(mesh);
-  const o = { box: true, x: PRISON.x - PRISON.h - 0.45, z: PRISON.z, hw: 0.25, hd: 4.4, rot: 0, top: 4.7 };
-  obstacles.push(o);
-  prison.gate = { mesh, o, open: 0, want: 0 };
-  // guards: two at the gate, one walking around the yard, and one up in each tower
-  const guardLook = () => Object.assign({}, GUARD_LOOK, { glasses: Math.random() < 0.35 ? 2 : 0 });
-  for (const s of [-1, 1]) prison.guards.push(prisonPerson(guardLook(), { role: 'guard', kind: 'gate', post: Object.assign(PL(-PRISON.h + 2.6, s * 5.8), { yaw: Math.PI / 2 }) }));
-  prison.guards.push(prisonPerson(guardLook(), { role: 'guard', kind: 'patrol', post: Object.assign(PL(-16, -12), { yaw: 0 }), loop: [PL(-16, -12), PL(16, -12), PL(16, 15), PL(-16, 15)], li: 0 }));
-  for (const t of PRISON.towers) prison.guards.push(prisonPerson(guardLook(), { role: 'guard', kind: 'tower', post: Object.assign({ x: t.x, z: t.z, y: t.y }, { yaw: Math.atan2(PRISON.x - t.x, PRISON.z - t.z) }), look0: rand(0, 6) }));
+  const vc = new THREE.MeshLambertMaterial({ vertexColors: true });
+  // the gate in the wall: bars that slide open along the outside
+  {
+    const mesh = bakeWorld(gatePanel(null, 5.8), vc); mesh.position.set(PRISON.x - PRISON.h - 0.45, 0, PRISON.z); scene.add(mesh);
+    const o = { box: true, x: mesh.position.x, z: PRISON.z, hw: 0.25, hd: 4.4, rot: 0, top: 5.9 };
+    obstacles.push(o);
+    prison.gate = { mesh, o, open: 0, want: 0 };
+  }
+  // the gates in the two fences (they only open for the guards running out after someone, and when you're set free)
+  for (const R of [PRISON.fence - 4, PRISON.fence]) {
+    const grp = new THREE.Group(), frame = new THREE.Group();
+    fenceGatePanel(frame, grp); grp.add(bakeWorld(frame, vc));
+    grp.position.set(PRISON.x - R - 0.35, 0, PRISON.z); scene.add(grp);
+    const o = { box: true, x: grp.position.x, z: PRISON.z, hw: 0.2, hd: 4.5, rot: 0, top: 5.2 };
+    obstacles.push(o);
+    prison.fences.push({ mesh: grp, o, open: 0 });
+  }
+  // the poster in your cell... and the hole behind it
+  const D = PRISON.dig, wz = PRISON.z + PRISON.h - 0.3 - 0.02;
+  prison.hole = box(0.5, 0.7, 0.03, 0x0c0806, D.x, 1.3, wz + 0.005, scene); prison.hole.visible = false;
+  prison.poster = decal(PT.posters[2], 0.85, D.x, 1.35, wz - 0.01, Math.PI, scene);
+  // where the tunnel comes out (you only see it once someone has used it)
+  prison.exit = new THREE.Group(); prison.exit.position.set(TUNNEL_OUT.x, groundAt(TUNNEL_OUT.x, TUNNEL_OUT.z), TUNNEL_OUT.z); scene.add(prison.exit);
+  const mound = new THREE.Mesh(new THREE.ConeGeometry(1.0, 0.45, 9), M(0x5a4028)); mound.position.set(-0.9, 0.2, 0.3); prison.exit.add(mound);
+  const pit = new THREE.Mesh(new THREE.CircleGeometry(0.45, 12).rotateX(-Math.PI / 2), M(0x0c0806)); pit.position.y = 0.04; prison.exit.add(pit);
+  prison.exit.visible = false;
+  // guards: two at the gate, one walking round the yard, one in the cell block, one in the mess hall,
+  // one at the checkpoint on the road, one walking round the outside of the fences, and one up in each tower
+  const guardLook = () => Object.assign({}, GUARD_LOOK, { glasses: Math.random() < 0.35 ? 2 : 0, hair: pick([0, 1, 2, 3, 4, 5, 7]) });
+  const G = (kind, post, extra = {}) => { const g = prisonPerson(guardLook(), Object.assign({ role: 'guard', kind, post }, extra)); prison.guards.push(g); return g; };
+  for (const s of [-1, 1]) G('gate', Object.assign(PL(-PRISON.h + 2.4, s * 4.0), { yaw: Math.PI / 2 }));
+  G('patrol', Object.assign(PL(-14.5, -8.5), { yaw: 0 }), { loop: [PL(-14.5, -8.5), PL(12.8, -8.5), PL(12.8, 11.8), PL(-14.5, 11.8)], li: 1 });
+  G('block', Object.assign(PL(8, 14.5), { yaw: 0 }), { loop: [PL(8, 18.5), PL(-14.5, 18.5), PL(8, 18.5), PL(8, 14.5)], li: 0, deskT: rand(10, 25) });
+  G('post', Object.assign({}, PRISON.messGuard, { yaw: Math.PI / 2 }));
+  G('check', Object.assign(PL(-39.6, -5.2), { yaw: -Math.PI / 2 }));
+  const PR = PRISON.fence + 4.5;
+  G('perimeter', Object.assign(PL(-PR, -PR), { yaw: 0 }), { loop: [PL(-PR, -PR), PL(PR, -PR), PL(PR, PR), PL(-PR, PR)], li: 1 });
+  for (const t of PRISON.towers) G('tower', Object.assign({ x: t.x, z: t.z, y: t.y }, { yaw: Math.atan2(PRISON.x - t.x, PRISON.z - t.z) }), { look0: rand(0, 6) });
   for (const gd of prison.guards) {
     gd.spot = { pose: 'stand' }; gd.x = gd.post.x; gd.z = gd.post.z; gd.y = gd.post.y || 0.075; gd.yaw = gd.post.yaw;
-    if (gd.kind === 'patrol') gd.mode = 'walk';
+    if (gd.kind === 'patrol' || gd.kind === 'perimeter') gd.mode = 'walk';
+    if (gd.kind === 'check' || gd.kind === 'perimeter') gd.y = groundAt(gd.x, gd.z);
   }
-  // 10 prisoners in orange (bed 0 and 1 are in your cell)
-  for (let i = 0; i < 10; i++) {
-    const p = prisonPerson(Object.assign({}, INMATE_LOOK, Math.random() < 0.3 ? { hat: 2, hatColor: 10 } : {}), { role: 'inmate', bed: PRISON.beds[i + 2], cell: PRISON.cells[PRISON.beds[i + 2].cell], mode: 'walk', act: 'yard' });
-    Object.assign(p, PL(rand(-15, 15), rand(-15, 12))); p.y = 0.075;
+  // two guard dogs in their kennel
+  for (const k of PRISON.kennel) {
+    const d = Object.assign(makeDog(), { home: k, mode: 'home', barkT: rand(5, 20), react: 0, leaving: false, entering: false });
+    d.x = k.x; d.z = k.z; d.y = groundAt(k.x, k.z); d.root.rotation.y = rand(0, 6); scene.add(d.root);
+    prison.dogs.push(d);
+  }
+  // 14 prisoners in orange (the beds in cell A1 are yours)
+  for (let i = 0; i < 14; i++) {
+    const bed = PRISON.beds[i + 2], cell = PRISON.cells[bed.cell];
+    bed.via = [...PRISON.block.via, cell.out, cell.in, bed.side];
+    const p = prisonPerson(Object.assign({}, INMATE_LOOK, { hair: pick([0, 1, 2, 3, 4, 5, 7]) }, Math.random() < 0.3 ? { hat: 2, hatColor: 10 } : {}), { role: 'inmate', bed, cell, mode: 'stay', act: 'yard', via: [] });
+    const y = PRISON.yard; Object.assign(p, PL(rand(y.x0, y.x1), rand(y.z0, y.z1))); p.y = 0.075; p.spot = { pose: 'stand' }; p.waitT = rand(0, 5);
     prison.inmates.push(p);
   }
+  // places to stand and shoot hoops
+  for (const [x, z] of [[-1.6, -16.5], [0, -15.2], [1.6, -16.5]]) { const s = Object.assign(PL(x, z), { pose: 'stand', hoop: true }); s.yaw = Math.atan2(PRISON.x - s.x, PRISON.z - 22.3 - s.z); prison.court.push(s); }
 }
 const prisonFolk = () => [...prison.guards, ...prison.inmates];
-const yardSpot = () => { for (;;) { const q = PL(rand(-19, 19), rand(-19, 17)); if (!PRISON.towers.some(t => Math.hypot(t.x - q.x, t.z - q.z) < 2.5) && Math.hypot(q.x - (PRISON.x - 20), q.z - (PRISON.z - 10)) > 2.8) return q; } };
-const nearestGuard = (P, kinds = ['gate', 'patrol']) => prison.guards.filter(g => kinds.includes(g.kind)).reduce((a, b) => !a || dist2(b, P) < dist2(a, P) ? b : a, null);
+const yardSpot = () => {
+  const y = PRISON.yard;
+  for (let k = 0; k < 30; k++) { const q = PL(rand(y.x0, y.x1), rand(y.z0, y.z1)); if (!nearObstacles(q.x, q.z).some(o => !o.ceil && insideObstacle(o, q.x, q.z, 0.7))) return q; }
+  return PL(0, 3);
+};
+const nearestGuard = P => prison.guards.filter(g => g.kind !== 'tower').reduce((a, b) => !a || dist2(b, P) < dist2(a, P) ? b : a, null);
 
-// walls are in the way: go round them, through the gate
+// walls and fences are in the way: go round them, through the gates
 function prisonNav(c, tx, tz) {
-  const cin = inPrisonArea(c.x, c.z), tin = inPrisonArea(tx, tz);   // (inside or outside the middle of the wall)
+  const F = PRISON.fence, inG = (x, z, m = 0) => cheb(x - PRISON.x, z - PRISON.z) < F + m;
+  const cin = inG(c.x, c.z), tin = inG(tx, tz);   // (inside the outside fence or not)
   if (cin && !tin) return Math.abs(c.z - PRISON.z) < 3 && c.x < GATE_IN.x + 0.6 ? GATE_OUT : GATE_IN;
   if (cin) return { x: tx, z: tz };
-  if (tin) {   // going in: round the walls to the gate, then in
+  if (tin) {   // going in: round the fences to the gate, then in
     if (Math.abs(c.z - PRISON.z) < 3 && c.x > GATE_OUT.x - 0.6) return GATE_IN;
     tx = GATE_OUT.x; tz = GATE_OUT.z;
   }
-  // both outside: if the walls are in between, run round a corner
-  const crosses = (ax, az, bx, bz) => {   // does the straight line from a to b go through the walls? (not counting right where you stand)
+  // both outside: if the fences are in between, run round a corner
+  const crosses = (ax, az, bx, bz) => {   // does the straight line from a to b go through the fences? (not counting right where you stand)
     const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / 0.7);
-    for (let k = 1; k < n; k++) { const s = k / n; if (s * L < 1.2 || (1 - s) * L < 1.2) continue; if (inPrisonArea(ax + (bx - ax) * s, az + (bz - az) * s, 0.4)) return true; }
+    for (let k = 1; k < n; k++) { const s = k / n; if (s * L < 1.2 || (1 - s) * L < 1.2) continue; if (inG(ax + (bx - ax) * s, az + (bz - az) * s, 0.4)) return true; }
     return false;
   };
   if (!crosses(c.x, c.z, tx, tz)) return { x: tx, z: tz };
-  // right next to the wall? first step away from it
+  // right next to the fence? first step away from it
   const lx = c.x - PRISON.x, lz = c.z - PRISON.z;
-  if (cheb(lx, lz) < PRISON.h + 1.5) return Math.abs(lx) >= Math.abs(lz) ? { x: PRISON.x + Math.sign(lx) * (PRISON.h + 2.2), z: c.z } : { x: c.x, z: PRISON.z + Math.sign(lz) * (PRISON.h + 2.2) };
+  if (cheb(lx, lz) < F + 1.5) return Math.abs(lx) >= Math.abs(lz) ? { x: PRISON.x + Math.sign(lx) * (F + 2.2), z: c.z } : { x: c.x, z: PRISON.z + Math.sign(lz) * (F + 2.2) };
   // the shortest way round the corners (a tiny map: where you are, the 4 corners, where you want to go)
-  const m = PRISON.h + 3.5, pts = [{ x: c.x, z: c.z }, ...CORNERS.map(([sx, sz]) => PL(sx * m, sz * m)), { x: tx, z: tz }];
+  const m = F + 3.5, pts = [{ x: c.x, z: c.z }, ...CORNERS.map(([sx, sz]) => PL(sx * m, sz * m)), { x: tx, z: tz }];
   const best = pts.map(() => 1e9), from = pts.map(() => -1), done = pts.map(() => false);
   best[0] = 0;
   for (;;) {
@@ -6400,6 +7066,28 @@ function moveTo(p, t, speed, dt, solidOK = true) {   // walk (or run) towards t;
   p.y = playerGround(p.x, p.z, p.y + 0.4);
   return false;
 }
+// prisoners: walk somewhere (out of the building they're in first, then in through the door of the next one)
+const takenSpot = s => prison.inmates.some(o => o.spot === s || o.goal === s);
+const freeSpot = list => shuffle(list.slice()).find(s => !takenSpot(s));
+function inmateGo(p, spot) {
+  const out = [...(p.via || [])].reverse();
+  if (p.spot && p.spot.pose === 'lie') { if (out.length) out[0] = Object.assign({ tp: true }, out[0]); else out.unshift({ x: p.x + 0.8, z: p.z, tp: true }); }   // (hop off the bed)
+  p.path = [...out, ...(spot.via || []), Object.assign({ last: spot }, spot)];
+  p.via = spot.via || []; p.goal = spot; p.mode = 'walk'; p.spot = null;
+}
+function settle(p, s) {   // got there: sit down, lie down, or just stand
+  p.mode = 'stay'; p.goal = null;
+  p.spot = s.pose ? s : { pose: 'stand' };
+  p.x = s.x; p.z = s.z; p.y = s.y ?? 0.075;
+  p.yaw = s.yaw ?? Math.atan2(p.hx, p.hz);
+  p.waitT = s.pose === 'sit' ? rand(10, 25) : s.hoop ? rand(8, 15) : s.work ? rand(15, 35) : s.pose === 'lie' ? rand(20, 40) : rand(2, 7);
+}
+function pickActivity() {   // what to do next in the daytime
+  const r = Math.random();
+  const s = r < 0.15 ? freeSpot(PRISON.sits) : r < 0.25 ? freeSpot(prison.court) : r < 0.35 ? freeSpot(PRISON.gym)
+    : r < 0.55 ? freeSpot(PRISON.indoor.filter(x => !x.sick || Math.random() < 0.3)) : null;
+  return s || yardSpot();
+}
 
 // ---------- you're going to prison ----------
 const fadeEl = Object.assign(document.createElement('div'), { id: 'fade' });
@@ -6424,91 +7112,179 @@ function sendToPrison() {
   fadeOut('🚓 The police are taking you to prison...', 3.2, () => {
     putInCell();
     prisonClothes = true; wearLook(prisonLook(look));
-    jail = { t: 120, chase: null, free: false, backT: 0 };
+    jail = { t: 120, chase: null, free: false, hidden: null, digT: 0 };
     prison.gate.want = 0; prison.openT = 0;
-    setTimeout(() => showMsg('⛓ You\'re in prison for 2 minutes! Behave... or find a way to escape. (The guards are fast!)', 6000), 1700);
+    setTimeout(() => showMsg('⛓ You\'re in prison for 2 minutes! Escaping is almost impossible: 2 fences, razor wire, towers, guards AND dogs...', 6500), 1700);
     const g = nearestGuard(player.position);
     if (g) setTimeout(() => say(g, 'Welcome to State Prison. No funny business!', 3.5), 2200);
     for (const p of prison.inmates) if (dist2(p, player.position) < 15 && Math.random() < 0.5) setTimeout(() => say(p, pick(['New guy, huh?', 'Welcome to the yard.', 'What are you in for?', 'Hey, new kid!'])), rand(2500, 5000));
   });
 }
 function leavePrison(text) {   // free! (or escaped): take off the orange clothes
-  jail = null; prisonClothes = false; wearLook(look); showCart();
+  jail = null; tunnel = 0; prisonClothes = false; wearLook(look); showCart();
   showMsg(text, 5000);
   for (const g of prison.guards) if (g.mode === 'chase') guardGiveUp(g);
+  for (const d of prison.dogs) if (d.mode === 'chase') d.mode = 'return';
 }
-function startEscape() {
-  jail.chase = { t: 0 };
-  prison.alarmT = 40; prison.gate.want = 1;
-  showMsg('🚨 ESCAPE! The guards are after you! RUN!', 4000);
+function startEscape(text) {
+  jail.chase = { t: 0 }; jail.hidden = null; jail.digT = 0;
+  prison.alarmT = 50; prison.gate.want = 1;
+  showMsg(text || '🚨 ESCAPE! The guards and the dogs are after you! RUN!', 4500);
   for (const g of prison.guards) {
     g.angryT = 99;
-    if (g.kind === 'tower') { setTimeout(() => say(g, pick(['ESCAPE! ESCAPE!', 'STOP RIGHT THERE!', 'Prisoner on the run!']), 2.5, true), rand(0, 800)); continue; }
+    if (!CHASERS.has(g.kind)) { setTimeout(() => say(g, pick(['ESCAPE! ESCAPE!', 'STOP RIGHT THERE!', 'Prisoner on the run!', 'Release the dogs!']), 2.5, true), rand(0, 900)); continue; }
     g.mode = 'chase'; g.react = rand(0.4, 1.0);
   }
+  for (const d of prison.dogs) { if (d.mode === 'home') d.leaving = true; d.mode = 'chase'; d.react = rand(1.0, 2.0); d.entering = false; }
   for (const p of prison.inmates) if (Math.random() < 0.6) setTimeout(() => say(p, pick(['Go! Go! Go!', 'RUN!!', "He's escaping!", 'Woo-hoo!', 'Take me with you!']), 2, true), rand(300, 2500));
 }
 function guardGiveUp(g) { g.mode = 'return'; g.angryT = 0; }
-function caughtByGuard(g) {
+function caughtByGuard(g, dog = false) {
   const P = player.position, dx = P.x - g.x, dz = P.z - g.z, d = Math.hypot(dx, dz) || 1;
-  g.hitT = 0.4;
-  say(g, pick(['Gotcha!', 'Back to your cell!', 'Nice try!', 'Not so fast!']), 2.5, true);
-  hurt(15, dx / d, dz / d);
-  jail.chase = null; jail.t += 30;
+  if (dog) { Sound.bark(g); showMsg('🐕 GRRR! The guard dog caught you!', 2500); hurt(10, dx / d, dz / d); }
+  else { g.hitT = 0.4; say(g, pick(['Gotcha!', 'Back to your cell!', 'Nice try!', 'Not so fast!']), 2.5, true); hurt(15, dx / d, dz / d); }
+  jail.chase = null; jail.hidden = null; jail.t += 30; tunnel = 0;
   for (const o of prison.guards) if (o.mode === 'chase') guardGiveUp(o);
+  for (const o of prison.dogs) if (o.mode === 'chase') o.mode = 'return';
   if (dead) return;
   fadeOut('👮 The guards drag you back to your cell... (+30 seconds)', 2.6, () => { putInCell(); prison.gate.want = 0; prison.alarmT = 0; });
 }
+function caughtDigging(g) {
+  say(g, pick(['HEY! What are you doing in there?!', 'Digging a tunnel, huh? Not on my watch!', 'I SAW that!']), 3, true);
+  g.angryT = 3; g.hx = player.position.x - g.x; g.hz = player.position.z - g.z;
+  jail.digT = 0; jail.t += 30; tunnel = 0;
+  showMsg('👮 A guard caught you digging! They filled the hole back in. (+30 seconds)', 4000);
+}
+// ---------- the tunnel: E behind the poster in your cell ----------
+function prisonHint() {
+  if (!jail || jail.chase || jail.free || jail.hidden || fading) return null;
+  const P = player.position, D = PRISON.dig;
+  if (Math.hypot(P.x - D.x, P.z - D.z) > 1.2) return null;
+  if (tunnel >= 1) return { text: '🕳 E: Crawl into the tunnel', act: crawlTunnel };
+  if (jail.digT > 0) return { text: `⛏ Digging... ${Math.floor(tunnel * 100)}%` };
+  return { text: `⛏ E: Dig behind the poster (${Math.floor(tunnel * 100)}%). Don't let a guard see you!`, act: () => { jail.digT = 3; } };
+}
+function crawlTunnel() {
+  jail.digT = 0;
+  fadeOut('🕳 You squeeze into the tunnel... crawl under the wall... under both fences... and out!', 4.2, () => {
+    const T = TUNNEL_OUT;
+    player.position.set(T.x + 1.2, groundAt(T.x + 1.2, T.z) + 0.1, T.z); vel.set(0, 0, 0);
+    camYaw = Math.PI;   // looking away from the prison
+    const h = clockH(), night = h >= 20 || h < 6;
+    jail.hidden = { t: night ? rand(12, 32) : rand(10, 16) };
+    prison.exit.visible = true;
+    setTimeout(() => showMsg(night ? "🌙 You're out! In the dark the towers can't see far. Get away before the headcount!" : "☀️ You're out! But it's daytime... the guard towers can see a long way. RUN!", 5500), 1500);
+  });
+}
 
 // ---------- every frame ----------
+function slideGate(gt, open, dt) {   // returns the new "open" (0 = shut, 1 = wide open)
+  const was = gt.open;
+  gt.open = open ? Math.min(1, gt.open + dt / 4) : Math.max(0, gt.open - dt / 4);
+  gt.mesh.position.z = PRISON.z + gt.open * 8.9;
+  gt.o.off = gt.open > 0.55;
+  const P = player.position;
+  if (was > 0.55 && gt.open <= 0.55 && Math.abs(P.x - gt.o.x) < 0.8 && Math.abs(P.z - gt.o.z) < 4.6) P.x = gt.o.x + (P.x < gt.o.x ? -0.8 : 0.8);   // (don't get stuck in the gate)
+}
+function animateDog(d, dt) {
+  const show = Math.hypot(d.x - camera.position.x, d.z - camera.position.z) < 80;
+  d.root.visible = show;
+  if (!show) return;
+  d.root.position.set(d.x, d.y, d.z);
+  if (d.moving && (d.hx || d.hz)) d.root.rotation.y += wrapAngle(Math.atan2(d.hx, d.hz) - d.root.rotation.y) * Math.min(1, dt * 10);
+  else if (d.mode === 'chase' && d.react > 0) d.root.rotation.y = Math.atan2(d.hx, d.hz);
+  const run = d.mode === 'chase', amp = d.moving ? (run ? 1 : 0.55) : 0;
+  d.walkT += dt * (d.moving ? (run ? 17 : 8) : 0);
+  for (const l of d.legs) { l.g.rotation.x = Math.sin(d.walkT + l.ph * Math.PI) * 0.7 * amp; l.g.scale.y = d.mode === 'home' ? 0.35 : 1; }
+  d.bd.position.y = (d.mode === 'home' ? -0.3 : 0) + Math.abs(Math.sin(d.walkT)) * 0.04 * amp;
+  d.tail.rotation.y = Math.sin(performance.now() * (run ? 0.02 : 0.005)) * 0.5;
+  d.tail.rotation.x = run ? 0.2 : 0.7;
+}
 function updatePrison(dt) {
   if (!BEFORE) return;
   const P = player.position, cam = camera.position, h = clockH();
   updateFade(dt);
-  const near = jail || Math.hypot(P.x - PRISON.x, P.z - PRISON.z) < 130;
+  const near = jail || Math.hypot(P.x - PRISON.x, P.z - PRISON.z) < 150;
   if (!near && !prisonFolk().some(p => p.root.visible)) return;
-  // the gate: opens now and then (a delivery), for the guards when someone escapes, and when you've done your time
+  const night = h >= 21.5 || h < 6.5, meal = MEAL(h), dark = h >= 20 || h < 6;
+  // the loudspeakers
+  const pa = night ? 'night' : meal ? 'meal' : 'day';
+  if (pa !== prison.pa) {
+    if (prison.pa && jail && !jail.chase && !jail.hidden) showMsg({ night: '📢 "LIGHTS OUT! Everybody back to your cells!"', meal: '📢 "CHOW TIME! Everybody to the mess hall!"', day: '📢 "Yard time!"' }[pa], 3500);
+    prison.pa = pa;
+  }
+  // the gate in the wall: opens now and then (a delivery), for the guards when someone escapes, and when you've done your time
   const gate = prison.gate;
   prison.gateT -= dt; prison.openT -= dt;
   if (prison.gateT <= 0) {
     prison.gateT = rand(50, 80); prison.openT = 9; gate.want = 1;
-    if (jail && inPrisonArea(P.x, P.z)) showMsg('🔔 BZZZT! The gate is opening...', 2500);
+    if (jail && inPrisonArea(P.x, P.z)) showMsg('🔔 BZZZT! The gate is opening... (but the fences outside stay locked)', 3000);
     Sound.alarm({ x: gate.o.x, y: 1, z: gate.o.z });
   }
-  const chasing = prison.guards.some(g => g.mode === 'chase' || (g.mode === 'return' && !inPrisonArea(g.x, g.z)));
+  const chasing = prison.guards.some(g => g.mode === 'chase' || (g.mode === 'return' && !inPrisonArea(g.x, g.z) && inPrisonArea(g.post.x, g.post.z))) || prison.dogs.some(d => d.mode === 'chase');
   if (prison.openT <= 0 && !chasing && !(jail && jail.free)) gate.want = 0;
-  const was = gate.open;
-  gate.open = gate.want ? Math.min(1, gate.open + dt / 4) : Math.max(0, gate.open - dt / 4);
-  gate.mesh.position.z = PRISON.z + gate.open * 8.9;
-  gate.o.off = gate.open > 0.55;
-  if (was > 0.55 && gate.open <= 0.55 && Math.abs(P.x - gate.o.x) < 0.8 && Math.abs(P.z - gate.o.z) < 4.5) P.x = gate.o.x + (P.x < gate.o.x ? -0.8 : 0.8);   // (don't get stuck in the gate)
+  slideGate(gate, gate.want, dt);
+  // the fence gates: for the guards running out, and when you're set free (never while you're stuck between them!)
+  const between = jail && !jail.free && inPrisonFence(P.x, P.z, 0.5) && !inPrisonArea(P.x, P.z, 0.4);
+  prison.fenceWant = (chasing && !between) || !!(jail && jail.free);
+  for (const f of prison.fences) slideGate(f, prison.fenceWant, dt);
   // the alarm bell
   if (prison.alarmT > 0) { const k = Math.floor(prison.alarmT); prison.alarmT -= dt; if (Math.floor(prison.alarmT) !== k && k % 2 === 0) Sound.alarm({ x: PRISON.x, y: 4, z: PRISON.z }); }
 
   // ---------- you, in prison ----------
   if (jail) {
     const inside = inPrisonArea(P.x, P.z, 0.4);
-    if (!jail.free && !jail.chase && inside) {
+    if (!jail.free && !jail.chase && !jail.hidden && inside) {
       jail.t -= dt;
       if (jail.t <= 0) {
-        jail.free = true; gate.want = 1;
-        showMsg("✅ You've served your time! Walk out of the gate: you're free.", 5000);
+        jail.free = true; gate.want = 1; jail.digT = 0;
+        showMsg("✅ You've served your time! Walk out through the gates: you're free.", 5000);
         const g = nearestGuard(P); if (g) say(g, "You're free to go. Stay out of trouble!", 3);
       }
     }
-    if (jail.free && !inPrisonArea(P.x, P.z, 3)) leavePrison('👕 You changed back into your own clothes. Free at last!');
-    else if (!jail.free && !jail.chase && !inside && !fading) startEscape();
+    // digging behind the poster (a guard close by will see you!)
+    if (jail.digT > 0) {
+      const D = PRISON.dig;
+      if (Math.hypot(P.x - D.x, P.z - D.z) > 1.3 || jail.chase || jail.free) jail.digT = 0;
+      else {
+        jail.digT -= dt; tunnel = Math.min(1, tunnel + dt / 40);
+        if ((jail.scrapeT = (jail.scrapeT || 0) - dt) <= 0) { jail.scrapeT = 0.45; Sound.dig(); }
+        const g = prison.guards.find(g => g.kind !== 'tower' && Math.hypot(g.x - P.x, g.z - P.z) < 6.5 && Math.abs(g.y - P.y) < 2);
+        if (g) caughtDigging(g);
+        else if (tunnel >= 1) { jail.digT = 0; showMsg('🕳 The tunnel is finished! Press E to crawl in. (Tip: escape at night, the towers can\'t see as far)', 6000); }
+      }
+    }
+    if (prison.poster) {   // the poster swings up while you dig, and you can see the hole
+      const lift = jail.digT > 0 ? 1 : 0;
+      prison.poster.rotation.z = ease(prison.poster.rotation.z, lift * 0.9, 8, dt);
+      prison.hole.visible = tunnel > 0.02 && prison.poster.rotation.z > 0.1;
+      prison.hole.scale.setScalar(0.3 + 0.7 * tunnel);
+    }
+    if (jail.free && !inPrisonFence(P.x, P.z, 2)) leavePrison('👕 You changed back into your own clothes. Free at last!');
+    else if (!jail.free && !jail.chase && !jail.hidden && !inside && !fading) startEscape();
+    // out through the tunnel: nobody knows you're gone... yet. Don't let anyone see you!
+    if (jail && jail.hidden) {
+      const H = jail.hidden;
+      H.t -= dt;
+      let seen = null;
+      for (const g of prison.guards) {
+        const d = Math.hypot(g.x - P.x, g.z - P.z), range = g.kind === 'tower' ? (dark ? 16 : 60) : (dark ? 9 : 22);
+        if (d < range && Math.random() < dt * (dark ? 0.8 : 3)) { seen = g; break; }
+      }
+      if (seen) { say(seen, pick(['ESCAPE! ESCAPE!', 'Prisoner outside the fence!', 'HEY! STOP!']), 2.5, true); startEscape('🚨 A guard SAW you! The alarm is ringing! RUN!'); }
+      else if (H.t <= 0) startEscape("🔦 HEADCOUNT! They noticed you're missing! The guards and the dogs are coming!");
+    }
     if (jail && jail.chase) {
       jail.chase.t += dt;
-      const far = cheb(P.x - PRISON.x, P.z - PRISON.z) > PRISON.h + 75;
-      const close = prison.guards.some(g => g.mode === 'chase' && dist2(g, P) < 30);
-      if (far && !close) leavePrison('🎉 You ESCAPED from prison! You threw away the orange clothes.');
-      else if (jail.chase.t > 90) { leavePrison('🎉 The guards gave up looking for you. You escaped!'); }
+      const far = cheb(P.x - PRISON.x, P.z - PRISON.z) > PRISON.h + 110;
+      const close = prison.guards.some(g => g.mode === 'chase' && dist2(g, P) < 40) || prison.dogs.some(d => d.mode === 'chase' && dist2(d, P) < 40);
+      if (far && !close && jail.chase.t > 30) leavePrison('🎉 You ESCAPED from prison!! Hardly anybody ever does that! You threw away the orange clothes.');   // (the dogs follow your smell for a while)
+      else if (jail.chase.t > 120) leavePrison('🎉 The guards gave up looking for you. You escaped!');
     }
   }
   if (jail) {
     cartEl.style.display = '';
-    cartEl.textContent = jail.free ? '⛓ Free! Walk out of the gate' : jail.chase ? '🚨 ESCAPING!' : '⛓ Free in ' + formatTime(Math.max(0, jail.t));
+    cartEl.textContent = jail.free ? '⛓ Free! Walk out of the gates' : jail.chase ? '🚨 ESCAPING!' : jail.hidden ? '🤫 Out! Nobody knows... yet' : '⛓ Free in ' + formatTime(Math.max(0, jail.t)) + (tunnel > 0 ? `   ⛏ ${Math.floor(tunnel * 100)}%` : '');
   }
 
   // ---------- the guards ----------
@@ -6522,43 +7298,63 @@ function updatePrison(dt) {
     } else if (g.mode === 'chase') {
       if ((g.react -= dt) > 0) { g.hx = P.x - g.x; g.hz = P.z - g.z; if (g.sayT <= 0) say(g, 'HEY! STOP!', 1.5, true); }
       else {
-        moveTo(g, prisonNav(g, P.x, P.z), 8.6, dt);   // a bit faster than you can walk (but you can sprint...)
+        moveTo(g, prisonNav(g, P.x, P.z), 9.4, dt);   // faster than you can walk (you can sprint... for a bit)
         if (g.sayT <= 0 && Math.random() < dt * 0.5) say(g, pick(['STOP!', 'Get back here!', "You can't escape!", 'Freeze!']), 1.8, true);
         if (jail && jail.chase && dist2(g, P) < 1.1 && Math.abs(P.y - g.y) < 1.6 && !fading) caughtByGuard(g);
-        if (cheb(g.x - PRISON.x, g.z - PRISON.z) > PRISON.h + 80) { say(g, 'Where did he go?!', 2.5); guardGiveUp(g); }
+        if (cheb(g.x - PRISON.x, g.z - PRISON.z) > PRISON.h + 125) { say(g, 'Where did he go?!', 2.5); guardGiveUp(g); }
       }
     } else if (g.mode === 'return') {
-      if (moveTo(g, prisonNav(g, g.post.x, g.post.z), 2.6, dt)) { g.mode = g.kind === 'patrol' ? 'walk' : 'stay'; g.yaw = g.post.yaw; }
-    } else if (g.kind === 'patrol') {
+      if (moveTo(g, prisonNav(g, g.post.x, g.post.z), 2.6, dt)) { g.mode = g.loop && g.kind !== 'block' ? 'walk' : 'stay'; g.yaw = g.post.yaw; }
+    } else if (g.kind === 'patrol' || g.kind === 'perimeter') {
       g.mode = 'walk';
       if (g.waitT > 0) g.waitT -= dt;
       else if (moveTo(g, g.loop[g.li], 1.3, dt)) { g.li = (g.li + 1) % g.loop.length; g.waitT = rand(1, 4); }
+    } else if (g.kind === 'block') {   // sits at the desk, then walks along the cells, looking in, and back
+      if (g.mode === 'stay') { g.x = g.post.x; g.z = g.post.z; g.yaw = g.post.yaw; if ((g.deskT -= dt) <= 0) { g.mode = 'walk'; g.li = 0; } }
+      else if (moveTo(g, g.loop[g.li], 1.3, dt, false)) {
+        g.li++;
+        if (g.li >= g.loop.length) { g.mode = 'stay'; g.deskT = rand(12, 30); }
+        else if (g.li === 2 && g.sayT <= 0 && Math.random() < 0.5) say(g, pick(['All quiet.', 'Cell check!', 'Keep it down in there.']), 2.2);
+      }
     } else { g.mode = 'stay'; g.yaw = g.post.yaw; g.x = g.post.x; g.z = g.post.z; }
     // things guards say
-    if (jail && !jail.chase && g.kind !== 'tower' && g.sayT <= 0 && g.greetT <= 0 && dist2(g, P) < 2.6) { g.greetT = 20; say(g, pick(['Keep moving.', 'No funny business.', 'Back to the yard.', "I'm watching you."])); }
+    if (jail && !jail.chase && !jail.hidden && g.kind !== 'tower' && g.sayT <= 0 && g.greetT <= 0 && dist2(g, P) < 2.6) { g.greetT = 20; say(g, pick(['Keep moving.', 'No funny business.', 'Back to the yard.', "I'm watching you."])); }
     if (jail && !jail.chase && !jail.free && gate.open > 0.2 && g.kind === 'gate' && g.sayT <= 0 && Math.hypot(P.x - GATE_IN.x, P.z - GATE_IN.z) < 6) { say(g, 'Stay back from the gate!', 2.2, true); g.angryT = 2; }
+  }
+  // ---------- the dogs ----------
+  const K = PRISON.kennelDoor;
+  for (const d of prison.dogs) {
+    d.moving = false; d.barkT -= dt;
+    if (d.mode === 'chase') {
+      if ((d.react -= dt) > 0) { d.hx = P.x - d.x; d.hz = P.z - d.z; if (d.barkT <= 0) { d.barkT = 0.7; Sound.bark(d); } }
+      else {
+        if (d.leaving) { if (moveTo(d, K, 6, dt, false)) d.leaving = false; }
+        else moveTo(d, prisonNav(d, P.x, P.z), 10.8, dt);   // almost as fast as you sprinting!
+        if (d.barkT <= 0) { d.barkT = rand(0.5, 1.1); Sound.bark(d); }
+        if (jail && jail.chase && dist2(d, P) < 1.0 && Math.abs(P.y - d.y) < 1.4 && !fading) caughtByGuard(d, true);
+        if (cheb(d.x - PRISON.x, d.z - PRISON.z) > PRISON.h + 220) d.mode = 'return';   // (dogs follow your smell a LONG way)
+      }
+    } else if (d.mode === 'return') {
+      if (!d.entering) { if (moveTo(d, prisonNav(d, K.x, K.z), 3, dt)) d.entering = true; }
+      else if (moveTo(d, d.home, 1.5, dt, false)) { d.mode = 'home'; d.entering = false; }
+    } else if (d.barkT <= 0) { d.barkT = rand(8, 25); if (dist2(d, P) < 15) Sound.bark(d); }   // in the kennel: a woof now and then
+    animateDog(d, dt);
   }
 
   // ---------- the prisoners ----------
-  const night = h >= 21.5 || h < 6.5;
   for (const p of prison.inmates) {
     p.sayT -= dt; p.talkT -= dt; p.angryT -= dt; p.greetT -= dt;
     p.moving = false;
     if (p.replyT > 0 && (p.replyT -= dt) <= 0) say(p, p.reply, 2.4);
-    const want = night ? 'sleep' : 'yard';
-    if (want !== p.act && !p.path.length) {   // time for bed (or to get up): walk to the cell / out of it
-      const c = p.cell, b = p.bed;
-      p.mode = 'walk'; p.spot = null;
-      p.path = want === 'sleep' ? [c.out, c.in, { x: b.x + 0.75, z: b.z - 0.4 }, Object.assign({ last: b }, b)] : [{ x: b.x + 0.75, z: b.z - 0.2, tp: true }, c.in, c.out];
+    const want = night ? 'sleep' : meal ? 'eat' : 'yard';
+    if (want !== p.act && !p.path.length) {   // time for bed, to eat, or to get up
       p.act = want;
+      inmateGo(p, want === 'sleep' ? p.bed : want === 'eat' ? (freeSpot(PRISON.mess) || yardSpot()) : pickActivity());
     }
     if (p.path.length) {   // walking somewhere
       const t = p.path[0];
       if (t.tp) { p.x = t.x; p.z = t.z; p.y = 0.075; p.path.shift(); continue; }
-      if (moveTo(p, t, 1.4, dt, false)) {
-        p.path.shift();
-        if (t.last) { p.mode = 'stay'; p.spot = t.last; p.x = t.last.x; p.z = t.last.z; p.y = t.last.y; p.yaw = t.last.yaw; }
-      }
+      if (moveTo(p, t, 1.7, dt, false)) { p.path.shift(); if (t.last) settle(p, t.last); }
       continue;
     }
     if (p.act === 'sleep') {   // snoring
@@ -6566,31 +7362,33 @@ function updatePrison(dt) {
       if (p.snoreT <= 0) { p.snoreT = 3.9; if (dist2(p, P) < 10 && Math.abs(p.y - P.y) < 2.5) { Sound.snore({ x: p.x, y: p.y, z: p.z }); say(p, 'Z z z . . .', 2.6, false, true); } }
       continue;
     }
-    // the yard: walk somewhere, stop, maybe sit on a bench, shoot some hoops or chat
-    if (p.mode === 'stay') {
-      if ((p.waitT -= dt) <= 0) { p.mode = 'walk'; p.spot = null; p.target = yardSpot(); }
-    } else {
-      if (!p.target) p.target = yardSpot();
-      if (p.waitT > 0) p.waitT -= dt;
-      else if (moveTo(p, p.target, 1.2, dt)) {
-        const t = p.target; p.target = null;
-        if (t.pose === 'sit') { p.mode = 'stay'; p.spot = t; p.yaw = t.yaw; p.y = 0.075; p.waitT = rand(8, 20); }
-        else if (t.hoop) { p.mode = 'stay'; p.spot = { pose: 'stand', hoop: true }; p.yaw = Math.atan2(PRISON.x - p.x, PRISON.z - 22.3 - p.z); p.waitT = rand(8, 15); }
-        else {
-          p.waitT = rand(2, 7);
-          const r = Math.random(), taken = s => prison.inmates.some(o => o.spot === s || o.target === s);
-          if (r < 0.25) { const s = PRISON.sits.find(s => !taken(s)); if (s) { p.target = s; p.waitT = 0; } }   // sit on a bench
-          else if (r < 0.4 && !prison.inmates.some(o => o.spot && o.spot.hoop || o.target && o.target.hoop)) { p.target = Object.assign(PL(rand(-1.5, 1.5), -17), { hoop: true }); p.waitT = 0; }   // basketball
-          else {   // anyone to talk to?
-            const o = prison.inmates.find(o => o !== p && o.act === 'yard' && !o.path.length && dist2(o, p) < 4 && o.sayT <= 0);
-            if (o && p.sayT <= 0) { p.hx = o.x - p.x; p.hz = o.z - p.z; o.hx = -p.hx; o.hz = -p.hz; say(p, pick(INMATE_CHAT), 2.5); o.replyT = 2.6; o.reply = pick(INMATE_CHAT); o.waitT = Math.max(o.waitT, 5); }
-          }
-        }
+    if (p.act === 'eat') {   // eating, and chatting a bit
+      if ((p.waitT -= dt) <= 0) {
+        p.waitT = rand(6, 14);
+        const o = prison.inmates.find(o => o !== p && o.act === 'eat' && !o.path.length && dist2(o, p) < 2.6 && o.sayT <= 0);
+        if (o && p.sayT <= 0) { say(p, pick(MESS_CHAT), 2.4); o.replyT = 2.5; o.reply = pick(MESS_CHAT); }
       }
+    } else if ((p.waitT -= dt) <= 0) {
+      inmateGo(p, pickActivity());
+      continue;
+    } else if (p.spot && p.spot.pose === 'stand' && !p.spot.hoop && !p.spot.work && p.sayT <= 0 && Math.random() < dt * 0.15) {   // anyone to talk to?
+      const o = prison.inmates.find(o => o !== p && o.act === 'yard' && !o.path.length && o.spot && o.spot.pose === 'stand' && dist2(o, p) < 4 && o.sayT <= 0);
+      if (o) { p.hx = o.x - p.x; p.hz = o.z - p.z; p.yaw = Math.atan2(p.hx, p.hz); o.yaw = p.yaw + Math.PI; say(p, pick(INMATE_CHAT), 2.5); o.replyT = 2.6; o.reply = pick(INMATE_CHAT); o.waitT = Math.max(o.waitT, 5); p.waitT = Math.max(p.waitT, 5); }
     }
-    if (jail && !jail.chase && p.sayT <= 0 && p.greetT <= 0 && dist2(p, P) < 2.5) { p.greetT = 25; say(p, pick(['Hey.', "How's it going, new guy?", "Don't make the guards angry.", 'Psst... the wall on the east side is low.'])); }
+    if (jail && !jail.chase && !jail.hidden && p.sayT <= 0 && p.greetT <= 0 && dist2(p, P) < 2.5) {
+      p.greetT = 25;
+      say(p, pick(['Hey.', "How's it going, new guy?", "Don't make the guards angry.", 'Psst... the guy before you hid something behind his poster.', 'Escape? Ha! Nobody gets past those fences.', 'The dogs are faster than you. Trust me.', 'If I escaped, I would go at night.']));
+    }
   }
-  for (const p of prisonFolk()) animatePerson(p, dt, cam);
+  // don't draw people you can't see anyway: behind the big wall, or inside a building you're not in (that's much faster)
+  const camIn = inPrisonArea(cam.x, cam.z, 0.5) || cam.y > 6.5, camRoom = roomAt(cam.x, cam.z);
+  for (const p of prisonFolk()) {
+    animatePerson(p, dt, cam);
+    if (!p.root.visible || p.kind === 'tower') continue;
+    const r = roomAt(p.x, p.z);
+    const hide = (!camIn && inPrisonArea(p.x, p.z, -0.6)) || (r && r !== camRoom && Math.hypot(p.x - cam.x, p.z - cam.z) > 12);
+    if (hide) { p.root.visible = false; if (p.bubble) p.bubble.visible = false; }
+  }
 }
 
 // when the game starts: everyone where they should be at this time of day
@@ -6606,8 +7404,10 @@ function beforeRestart() {   // starting again: nobody is chasing you, and every
   cart.shop = null; cart.owed = 0; cart.items = []; showCart();
   wanted = null;
   if (jail || prisonClothes) { jail = null; prisonClothes = false; wearLook(look); }
+  tunnel = 0; prison.exit.visible = false; Speech.stop();
   fading = null; fadeEl.style.opacity = '0'; prison.alarmT = 0; prison.gate.want = 0;
-  for (const g of prison.guards) { g.mode = g.kind === 'patrol' ? 'walk' : 'stay'; g.x = g.post.x; g.z = g.post.z; g.angryT = 0; }
+  for (const g of prison.guards) { g.mode = g.kind === 'patrol' || g.kind === 'perimeter' ? 'walk' : 'stay'; g.x = g.post.x; g.z = g.post.z; g.angryT = 0; }
+  for (const d of prison.dogs) { d.mode = 'home'; d.x = d.home.x; d.z = d.home.z; d.leaving = d.entering = false; }
   for (const c of police.cops) { c.active = false; c.root.visible = false; if (c.bubble) c.bubble.visible = false; }
   const pc = police.car; pc.active = false; pc.mesh.visible = false; pc.x = pc.z = 9999;
   for (const [k, v] of crossingUsedBy) if (v === pc) crossingUsedBy.delete(k);
